@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { envConfig } from "../config/envConfig.js";
 
@@ -15,8 +16,7 @@ export const generateRefreshToken = (payload) => {
     return jwt.sign(
         {
             ...payload,
-            jti: crypto.randomUUID(), // jti: JWT ID ( unique identifier for the token)
-
+            jti: crypto.randomUUID(),
         },
         envConfig.JWT_REFRESH_SECRET,
         {

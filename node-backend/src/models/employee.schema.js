@@ -5,6 +5,7 @@ const empSchema = new Schema({
         type: String,
         required: true,
         unique: true,
+        trim: true,
     },
     department: {
         type: String,
@@ -13,9 +14,9 @@ const empSchema = new Schema({
     name: {
         type: String,
         required: true,
-        minLength: 3,
-        maxLength: 20,
-        trim: true
+        minLength: 2,
+        maxLength: 100,
+        trim: true,
     },
     email: {
         type: String,
@@ -44,9 +45,24 @@ const empSchema = new Schema({
     credentialsEmailStatus: {
         type: String,
         enum: ["pending", "sent", "failed"],
-        default: "pending"
+        default: "pending",
     },
-}, { timestamps: true})
+    preferences: {
+        theme: {
+            type: String,
+            enum: ["dark", "light"],
+            default: "dark",
+        },
+        aiModel: {
+            type: String,
+            default: "openai/gpt-oss-120b",
+        },
+        emailNotifications: {
+            type: Boolean,
+            default: true,
+        },
+    },
+}, { timestamps: true });
 
 const Employee = mongoose.model("employee", empSchema);
 export default Employee;

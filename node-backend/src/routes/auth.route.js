@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+    setupStatus,
     login,
     resetPassword,
     refreshAccessToken,
@@ -9,50 +10,56 @@ import {
     signupAdmin,
     getMe,
 } from "../controllers/auth.controller.js";
-import { authenticateUser } from "../middleware/auth.middleware.js";
+import {
+    authenticateUser,
+    optionalAuthenticateUser,
+} from "../middleware/auth.middleware.js";
+import { createRateLimiter } from "../middleware/rateLimit.middleware.js";
 
 const router = Router();
 
-// Admin Sign Up
-router.post("/admin/signup", signupAdmin);
+const loginLimiter = createRateLimiter({
+    keyPrefix: "rl-login",
+    windowSeconds: 900,
+    maxRequests: 20,
+    message: "Too many login attempts. Please wait 15 minutes and try again.",
+});
 
-// User Login
-router.post("/admin/login", login);
+const otpLimiter = createRateLimiter({
+    keyPrefix: "rl-otp",
+    windowSeconds: 900,
+    maxRequests: 10,
+    message: "Too many password reset requests. Please try again later.",
+});
 
-// Reset Password
-router.post("/admin/reset-password", resetPassword);
+const signupLimiter = createRateLimiter({
+    keyPrefix: "rl-signup",
+    windowSeconds: 900,
+    maxRequests: 10,
+    message: "Too many signup attempts. Please try again later.",
+});
 
-// Refresh Access Token
+// Check whether initial admin setup has been completed
+router.get("/setup-status", setupStatus);
+
+// Admin Sign Up (bootstrap when no admin exists, or authorized by existing admin / setup key)
+router.post("/admin/signup", signupLimiter, optionalAuthenticateUser, signupAdmin);
+
+// Admin Auth
+router.post("/admin/login", loginLimiter, login);
+router.post("/admin/reset-password", otpLimiter, resetPassword);
 router.post("/admin/refresh", refreshAccessToken);
-
-// Logout User
 router.post("/admin/logout", logout);
+router.post("/admin/forgot-password", otpLimiter, forgotPassword);
+router.post("/admin/verify-otp", otpLimiter, verifyOtp);
 
-// Forgot Password
-router.post("/admin/forgot-password", forgotPassword);
-
-// Verify OTP
-router.post("/admin/verify-otp", verifyOtp);
-
-// // // // // // // // // // // // // // // // // // 
-
-// Employee Login
-router.post("/employee/login", login);
-
-// Reset Password
-router.post("/employee/reset-password", resetPassword);
-
-// Refresh Access Token
+// Employee Auth
+router.post("/employee/login", loginLimiter, login);
+router.post("/employee/reset-password", otpLimiter, resetPassword);
 router.post("/employee/refresh", refreshAccessToken);
-
-// Logout User
 router.post("/employee/logout", logout);
-
-// Forgot Password
-router.post("/employee/forgot-password", forgotPassword);
-
-// Verify OTP
-router.post("/employee/verify-otp", verifyOtp);
+router.post("/employee/forgot-password", otpLimiter, forgotPassword);
+router.post("/employee/verify-otp", otpLimiter, verifyOtp);
 
 // Get current user details and role
 router.get("/me", authenticateUser, getMe);

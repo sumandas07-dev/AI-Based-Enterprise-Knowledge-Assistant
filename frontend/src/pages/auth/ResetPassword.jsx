@@ -1,19 +1,24 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Eye, EyeOff, ArrowLeft, Loader, KeyRound, Lock } from 'lucide-react';
+import { extractErrorMessage } from '../../api/api';
+import { Eye, EyeOff, ArrowLeft, KeyRound, Lock, Mail } from 'lucide-react';
 import { Button } from '../../components/common/Button';
 
 export const ResetPassword = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { resetPassword, resetPasswordFirstLogin } = useAuth();
+  const { verifyOtp, resetPassword, resetPasswordFirstLogin } = useAuth();
 
-  const [email] = useState(location.state?.email || '');
+  const isFirstLogin = Boolean(location.state?.isFirstLogin);
+  const [email, setEmail] = useState(location.state?.email || '');
   const [role] = useState(location.state?.role || 'employee');
-  
-  // Input fields state
+
+  // Step 1 (OTP verification) -> Step 2 (Set new password with resetToken)
   const [otp, setOtp] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [otpVerified, setOtpVerified] = useState(false);
+
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -21,246 +26,255 @@ export const ResetPassword = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
   const [validationErrors, setValidationErrors] = useState({});
 
-  const isFirstLogin = location.state?.isFirstLogin || false;
-
-  const validateForm = () => {
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    setError('');
     const errors = {};
-    
-    if (isFirstLogin) {
-      if (!currentPassword) {
-        errors.currentPassword = 'Temporary password is required';
-      }
-    } else {
-      if (!otp) {
-        errors.otp = 'OTP code is required';
-      }
-    }
+    if (!email.trim()) errors.email = 'Email address is required';
+    if (!otp.trim()) errors.otp = 'OTP code is required';
+    setValidationErrors(errors);
+    if (Object.keys(errors).length > 0) return;
 
+    setLoading(true);
+    try {
+      const res = await verifyOtp(email.trim(), otp.trim(), role);
+      if (!res?.resetToken) {
+        throw new Error('Verification did not return a reset token.');
+      }
+      setResetToken(res.resetToken);
+      setOtpVerified(true);
+      setSuccessMsg('OTP verified. Please choose a new password.');
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Invalid or expired OTP code.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePasswordSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+
+    const errors = {};
+    if (isFirstLogin && !currentPassword) {
+      errors.currentPassword = 'Current temporary password is required';
+    }
     if (!newPassword) {
       errors.newPassword = 'New password is required';
-    } else if (newPassword.length < 6) {
-      errors.newPassword = 'Password must be at least 6 characters';
+    } else if (newPassword.length < 8) {
+      errors.newPassword = 'Password must be at least 8 characters';
     }
-
     if (newPassword !== confirmPassword) {
       errors.confirmPassword = 'Passwords do not match';
     }
-
     setValidationErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess(false);
-
-    if (!validateForm()) return;
+    if (Object.keys(errors).length > 0) return;
 
     setLoading(true);
     try {
       if (isFirstLogin) {
-        await resetPasswordFirstLogin(email, currentPassword, newPassword, role);
-        setSuccess(true);
+        await resetPasswordFirstLogin(email.trim(), currentPassword, newPassword, role);
+        setSuccessMsg('Password updated successfully! Entering workspace...');
         setTimeout(() => {
-          if (role === 'admin') {
-            navigate('/admin');
-          } else {
-            navigate('/dashboard');
-          }
-        }, 2000);
+          navigate(role === 'admin' ? '/admin' : '/dashboard', { replace: true });
+        }, 1200);
       } else {
-        await resetPassword(email, otp, newPassword, role);
-        setSuccess(true);
+        await resetPassword(email.trim(), resetToken, newPassword, role);
+        setSuccessMsg('Password reset successfully! Redirecting to sign in...');
         setTimeout(() => {
-          navigate('/login');
-        }, 2500);
+          navigate('/login', { replace: true });
+        }, 1500);
       }
     } catch (err) {
-      console.error(err);
-      setError(
-        err.response?.data?.message || 
-        'Failed to update password. Please check your inputs and try again.'
-      );
+      setError(extractErrorMessage(err, 'Failed to reset password.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-tr from-slate-900 via-indigo-950 to-slate-900 px-4 py-12 sm:px-6 lg:px-8">
-      <div className="w-full max-w-md space-y-8 rounded-2xl border border-indigo-900/30 bg-slate-950/80 p-8 shadow-2xl backdrop-blur-xl">
-        <div>
-          {!isFirstLogin && (
-            <Link to="/login" className="inline-flex items-center gap-2 text-sm text-indigo-400 hover:text-indigo-300">
-              <ArrowLeft className="h-4 w-4" />
-              Back to login
-            </Link>
-          )}
-          <h2 className="mt-6 text-3xl font-extrabold tracking-tight text-white">
-            {isFirstLogin ? 'Set Initial Password' : 'Reset Password'}
-          </h2>
-          <p className="mt-2 text-sm text-slate-400">
-            {isFirstLogin 
-              ? 'Please define a secure password for your first login'
-              : `Enter the security OTP code sent to ${email}`}
+    <div className="min-h-screen flex flex-col justify-center bg-app text-ink px-4 py-12">
+      <div className="w-full max-w-md mx-auto">
+        {!isFirstLogin && (
+          <Link
+            to="/login"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-ink mb-6"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to sign in
+          </Link>
+        )}
+
+        <div className="rounded-xl border border-line bg-surface p-6 sm:p-8 shadow-sm">
+          <h1 className="text-lg font-semibold text-ink">
+            {isFirstLogin
+              ? 'Set Your Password'
+              : otpVerified
+              ? 'Create New Password'
+              : 'Verify Reset OTP'}
+          </h1>
+          <p className="mt-1 text-xs text-ink-secondary mb-6">
+            {isFirstLogin
+              ? 'For security, please replace your temporary password before continuing.'
+              : otpVerified
+              ? `Choose a strong new password for ${email}.`
+              : `Enter the 6-digit OTP code sent to ${email || 'your email'}.`}
           </p>
-        </div>
 
-        {error && (
-          <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">
-            {error}
-          </div>
-        )}
+          {error && (
+            <div className="mb-5 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-600 dark:text-red-400">
+              {error}
+            </div>
+          )}
 
-        {success && (
-          <div className="rounded-lg border border-green-500/20 bg-green-500/10 p-4 text-sm text-green-400">
-            {isFirstLogin 
-              ? 'Initial password set successfully! Loading workspace...'
-              : 'Password updated successfully! Redirecting to login page...'}
-          </div>
-        )}
+          {successMsg && (
+            <div className="mb-5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              {successMsg}
+            </div>
+          )}
 
-        <form className="mt-8 space-y-6" onSubmit={handleSubmit} noValidate>
-          <div className="space-y-4 rounded-md shadow-sm">
-            
-            {/* Conditional input fields: Current Temp Password for First Login OR OTP Code for Forgot Password */}
-            {isFirstLogin ? (
-              <div>
-                <label htmlFor="currentPassword" className="block text-sm font-medium text-slate-300">
-                  Current Temporary Password
-                </label>
-                <div className="relative mt-1">
-                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500">
-                    <Lock className="h-5 w-5" />
+          {!isFirstLogin && !otpVerified ? (
+            <form className="space-y-4" onSubmit={handleVerifyOtp} noValidate>
+              {!location.state?.email && (
+                <div>
+                  <label htmlFor="email" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="h-4 w-4 text-ink-muted absolute left-3.5 top-2.5 pointer-events-none" />
+                    <input
+                      id="email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className={`w-full rounded-lg border bg-surface pl-10 pr-3.5 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand ${
+                        validationErrors.email ? 'border-red-500' : 'border-line'
+                      }`}
+                      placeholder="name@company.com"
+                    />
                   </div>
-                  <input
-                    id="currentPassword"
-                    name="currentPassword"
-                    type="password"
-                    required
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    className={`block w-full rounded-lg border bg-slate-900 pl-10 pr-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 sm:text-sm ${
-                      validationErrors.currentPassword ? 'border-red-500' : 'border-slate-800'
-                    }`}
-                    placeholder="Enter temporary password"
-                  />
+                  {validationErrors.email && (
+                    <p className="mt-1 text-xs text-red-500">{validationErrors.email}</p>
+                  )}
                 </div>
-                {validationErrors.currentPassword && (
-                  <p className="mt-1 text-xs text-red-400">{validationErrors.currentPassword}</p>
-                )}
-              </div>
-            ) : (
+              )}
+
               <div>
-                <label htmlFor="otp" className="block text-sm font-medium text-slate-300">
-                  OTP Verification Code
+                <label htmlFor="otp" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                  6-Digit OTP Code
                 </label>
-                <div className="relative mt-1">
-                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500">
-                    <KeyRound className="h-5 w-5" />
-                  </div>
+                <div className="relative">
+                  <KeyRound className="h-4 w-4 text-ink-muted absolute left-3.5 top-2.5 pointer-events-none" />
                   <input
                     id="otp"
-                    name="otp"
                     type="text"
-                    required
+                    inputMode="numeric"
+                    maxLength={6}
                     value={otp}
                     onChange={(e) => setOtp(e.target.value)}
-                    className={`block w-full rounded-lg border bg-slate-900 pl-10 pr-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 sm:text-sm ${
-                      validationErrors.otp ? 'border-red-500' : 'border-slate-800'
+                    className={`w-full rounded-lg border bg-surface pl-10 pr-3.5 py-2 text-sm text-ink tracking-widest placeholder:tracking-normal placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand ${
+                      validationErrors.otp ? 'border-red-500' : 'border-line'
                     }`}
-                    placeholder="Enter 6-digit OTP code"
+                    placeholder="123456"
                   />
                 </div>
                 {validationErrors.otp && (
-                  <p className="mt-1 text-xs text-red-400">{validationErrors.otp}</p>
+                  <p className="mt-1 text-xs text-red-500">{validationErrors.otp}</p>
                 )}
               </div>
-            )}
 
-            {/* New Password Field */}
-            <div>
-              <label htmlFor="newPassword" className="block text-sm font-medium text-slate-300">
-                New Password
-              </label>
-              <div className="relative mt-1">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500">
-                  <Lock className="h-5 w-5" />
+              <Button type="submit" loading={loading} className="w-full py-2.5">
+                Verify OTP
+              </Button>
+            </form>
+          ) : (
+            <form className="space-y-4" onSubmit={handlePasswordSubmit} noValidate>
+              {isFirstLogin && (
+                <div>
+                  <label htmlFor="currentPassword" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                    Temporary Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="h-4 w-4 text-ink-muted absolute left-3.5 top-2.5 pointer-events-none" />
+                    <input
+                      id="currentPassword"
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      className={`w-full rounded-lg border bg-surface pl-10 pr-3.5 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand ${
+                        validationErrors.currentPassword ? 'border-red-500' : 'border-line'
+                      }`}
+                      placeholder="Enter temporary password"
+                    />
+                  </div>
+                  {validationErrors.currentPassword && (
+                    <p className="mt-1 text-xs text-red-500">{validationErrors.currentPassword}</p>
+                  )}
                 </div>
-                <input
-                  id="newPassword"
-                  name="newPassword"
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className={`block w-full rounded-lg border bg-slate-900 pl-10 pr-10 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 sm:text-sm ${
-                    validationErrors.newPassword ? 'border-red-500' : 'border-slate-800'
-                  }`}
-                  placeholder="••••••••"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-500 hover:text-white"
-                >
-                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                </button>
-              </div>
-              {validationErrors.newPassword && (
-                <p className="mt-1 text-xs text-red-400">{validationErrors.newPassword}</p>
               )}
-            </div>
 
-            {/* Confirm Password Field */}
-            <div>
-              <label htmlFor="confirmPassword" className="block text-sm font-medium text-slate-300">
-                Confirm New Password
-              </label>
-              <div className="relative mt-1">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500">
-                  <Lock className="h-5 w-5" />
+              <div>
+                <label htmlFor="newPassword" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                  New Password
+                </label>
+                <div className="relative">
+                  <Lock className="h-4 w-4 text-ink-muted absolute left-3.5 top-2.5 pointer-events-none" />
+                  <input
+                    id="newPassword"
+                    type={showPassword ? 'text' : 'password'}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className={`w-full rounded-lg border bg-surface pl-10 pr-10 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand ${
+                      validationErrors.newPassword ? 'border-red-500' : 'border-line'
+                    }`}
+                    placeholder="Minimum 8 characters"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-2.5 text-ink-muted hover:text-ink"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
                 </div>
-                <input
-                  id="confirmPassword"
-                  name="confirmPassword"
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className={`block w-full rounded-lg border bg-slate-900 pl-10 pr-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 sm:text-sm ${
-                    validationErrors.confirmPassword ? 'border-red-500' : 'border-slate-800'
-                  }`}
-                  placeholder="••••••••"
-                />
+                {validationErrors.newPassword && (
+                  <p className="mt-1 text-xs text-red-500">{validationErrors.newPassword}</p>
+                )}
               </div>
-              {validationErrors.confirmPassword && (
-                <p className="mt-1 text-xs text-red-400">{validationErrors.confirmPassword}</p>
-              )}
-            </div>
-          </div>
 
-          <div>
-            <Button
-              type="submit"
-              disabled={loading || success}
-              className="w-full flex justify-center py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg transition-all focus:ring-2 focus:ring-offset-2 focus:ring-indigo-600"
-            >
-              {loading ? (
-                <span className="flex items-center gap-2">
-                  <Loader className="h-5 w-5 animate-spin" />
-                  Updating Password...
-                </span>
-              ) : (
-                isFirstLogin ? 'Set Password' : 'Reset Password'
-              )}
-            </Button>
-          </div>
-        </form>
+              <div>
+                <label htmlFor="confirmPassword" className="block text-xs font-medium text-ink-secondary mb-1.5">
+                  Confirm New Password
+                </label>
+                <div className="relative">
+                  <Lock className="h-4 w-4 text-ink-muted absolute left-3.5 top-2.5 pointer-events-none" />
+                  <input
+                    id="confirmPassword"
+                    type={showPassword ? 'text' : 'password'}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className={`w-full rounded-lg border bg-surface pl-10 pr-3.5 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand ${
+                      validationErrors.confirmPassword ? 'border-red-500' : 'border-line'
+                    }`}
+                    placeholder="Re-enter new password"
+                  />
+                </div>
+                {validationErrors.confirmPassword && (
+                  <p className="mt-1 text-xs text-red-500">{validationErrors.confirmPassword}</p>
+                )}
+              </div>
+
+              <Button type="submit" loading={loading} className="w-full py-2.5">
+                {isFirstLogin ? 'Update & Continue' : 'Reset Password'}
+              </Button>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

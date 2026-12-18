@@ -3,7 +3,7 @@ import mongoose, { Schema } from "mongoose";
 const chatSchema = new Schema({
     employeeId: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: "empUser",
+        ref: "employee",
         required: true,
     },
     title: {
@@ -12,7 +12,7 @@ const chatSchema = new Schema({
     },
     documentId: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: "Document",
+        ref: "document",
     },
 }, { timestamps: true });
 

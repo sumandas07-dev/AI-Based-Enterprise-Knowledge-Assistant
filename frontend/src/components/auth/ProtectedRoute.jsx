@@ -1,34 +1,40 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Loader } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 
 export const ProtectedRoute = ({ children, allowedRoles }) => {
   const { user, role, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="text-center">
-          <Loader className="mx-auto h-12 w-12 animate-spin text-indigo-600" />
-          <p className="mt-4 text-sm font-semibold text-gray-700 dark:text-gray-300">Loading your profile...</p>
+      <div className="flex h-screen items-center justify-center bg-app">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-8 w-8 animate-spin text-brand" />
+          <p className="text-xs font-medium text-ink-secondary">Verifying session...</p>
         </div>
       </div>
     );
   }
 
-  // Redirect to login if not authenticated
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Redirect if role is not allowed
+  // Enforce mandatory password change on employee first login
+  if (user.requiresPasswordReset) {
+    return (
+      <Navigate
+        to="/reset-password"
+        state={{ email: user.email, role: user.role, isFirstLogin: true }}
+        replace
+      />
+    );
+  }
+
   if (allowedRoles && !allowedRoles.includes(role)) {
-    if (role === 'admin') {
-      return <Navigate to="/admin" replace />;
-    } else {
-      return <Navigate to="/dashboard" replace />;
-    }
+    return <Navigate to={role === 'admin' ? '/admin' : '/dashboard'} replace />;
   }
 
   return children;

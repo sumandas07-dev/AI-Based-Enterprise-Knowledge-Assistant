@@ -5,58 +5,39 @@ import {
     getEmployeeChatsController,
     getChatWithMessagesController,
     sendMessageController,
+    regenerateMessageController,
     renameChatController,
     deleteChatController,
 } from "../controllers/chat.controller.js";
 
-import { authenticateUser } from "../middleware/auth.middleware.js";
-
+import {
+    authenticateUser,
+    requirePasswordResetCompleted,
+} from "../middleware/auth.middleware.js";
 
 const router = express.Router();
 
+router.use(authenticateUser, requirePasswordResetCompleted);
 
 // Create a new chat
-router.post(
-    "/",
-    authenticateUser,
-    createChatController
-);
+router.post("/", createChatController);
 
-
-// Get all chats of logged-in employee
-router.get(
-    "/",
-    authenticateUser,
-    getEmployeeChatsController
-);
+// Get all chats of logged-in user
+router.get("/", getEmployeeChatsController);
 
 // Send a message
-router.post(
-    "/:chatId/message",
-    authenticateUser,
-    sendMessageController
-);
+router.post("/:chatId/message", sendMessageController);
+
+// Regenerate last assistant response
+router.post("/:chatId/regenerate", regenerateMessageController);
 
 // Get one chat with all messages
-router.get(
-    "/:chatId",
-    authenticateUser,
-    getChatWithMessagesController
-);
+router.get("/:chatId", getChatWithMessagesController);
 
 // Rename a chat
-router.put(
-    "/:chatId",
-    authenticateUser,
-    renameChatController
-);
+router.put("/:chatId", renameChatController);
 
 // Delete a chat
-router.delete(
-    "/:chatId",
-    authenticateUser,
-    deleteChatController
-);
-
+router.delete("/:chatId", deleteChatController);
 
 export default router;

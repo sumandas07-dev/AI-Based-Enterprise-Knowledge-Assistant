@@ -1,418 +1,318 @@
 import crypto from "crypto";
+import mongoose from "mongoose";
 import XLSX from "xlsx";
 
 import Employee from "../models/employee.schema.js";
 import { hashPassword } from "../utils/hash.js";
 import { sendEmployeeCredentialsToMail } from "./email.service.js";
+import { AppError } from "../utils/AppError.js";
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const createEmployee = async (body) => {
-    const {
-        empId,
-        department,
-        name,
-        email,
-    } = body;
+    const { empId, department, name, email } = body || {};
 
     if (!empId || !name || !email) {
-        throw new Error(
-            "Employee ID, name and email are required"
-        );
+        throw new AppError("Employee ID, name and email are required", 400);
+    }
+
+    const normalizedEmpId = String(empId).trim();
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const trimmedName = String(name).trim();
+
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+        throw new AppError("Please provide a valid email address", 400);
+    }
+
+    if (trimmedName.length < 2 || trimmedName.length > 100) {
+        throw new AppError("Name must be between 2 and 100 characters", 400);
     }
 
     const existingEmployee = await Employee.findOne({
-        $or: [
-            { empId },
-            { email },
-        ],
+        $or: [{ empId: normalizedEmpId }, { email: normalizedEmail }],
     });
 
     if (existingEmployee) {
-        throw new Error(
-            "Employee ID or email already exists"
-        );
+        throw new AppError("Employee ID or email already exists", 409);
     }
 
-    // Generate temporary password
     const temporaryPassword = crypto
         .randomBytes(9)
         .toString("base64")
         .slice(0, 12);
 
-    const passwordHash = await hashPassword(
-        temporaryPassword
-    );
+    const passwordHash = await hashPassword(temporaryPassword);
 
     const employee = await Employee.create({
-        empId,
-        department,
-        name,
-        email,
+        empId: normalizedEmpId,
+        department: department ? String(department).trim() : "",
+        name: trimmedName,
+        email: normalizedEmail,
         passwordHash,
         role: "employee",
         isFirstLogin: true,
         isActive: true,
     });
 
-    // send the mail to empUser
-    // await sendEmployeeCredentialsToMail({
-    //     email,
-    //     department: department || "NA",
-    //     name,
-    //     temporaryPassword,
-    // });
-
     return {
         message: "Employee created successfully",
         employeeId: employee._id,
-        department: department || "NA",
-        name,
-        email,
-        temporaryPassword
+        empId: employee.empId,
+        department: employee.department || "NA",
+        name: employee.name,
+        email: employee.email,
+        temporaryPassword,
     };
 };
 
-// empId | department | name | email
 // Import employees from Excel
 export const createEmployeesFromExcel = async (fileUrl) => {
-
-    // 1. Download Excel file from Cloudinary**
     const response = await fetch(fileUrl);
 
     if (!response.ok) {
-        throw new Error(
-            "Failed to download Excel file from Cloudinary"
+        throw new AppError(
+            "Failed to download Excel file from Cloudinary",
+            502
         );
     }
 
-    // Convert the downloaded Excel file into a Buffer.
-    // This allows XLSX to process the file directly from memory.
-    const buffer = Buffer.from(
-        await response.arrayBuffer()
-    );
-
-    // 2. Read and parse the Excel file**
+    const buffer = Buffer.from(await response.arrayBuffer());
     const workbook = XLSX.read(buffer);
-
-    // Use the first sheet from the Excel workbook.
     const sheetName = workbook.SheetNames[0];
 
     if (!sheetName) {
-        throw new Error(
-            "Excel file does not contain a sheet"
-        );
+        throw new AppError("Excel file does not contain a sheet", 400);
     }
 
     const worksheet = workbook.Sheets[sheetName];
-
-    // Convert Excel rows into JavaScript objects.
-    const employees = XLSX.utils.sheet_to_json(
-        worksheet
-    );
+    const employees = XLSX.utils.sheet_to_json(worksheet);
 
     if (employees.length === 0) {
-        throw new Error("Excel file is empty");
+        throw new AppError("Excel file is empty", 400);
     }
 
-
-
-    // 3. Prepare result arrays**
-
-    // Employees that were successfully created in MongoDB.
     const createdEmployees = [];
-
-    // Excel rows that could not be created.
     const failedEmployees = [];
 
-
-    // 4. Process each Excel row**
     for (let i = 0; i < employees.length; i++) {
-
         const employeeData = employees[i];
+        const { empId, department, name, email } = employeeData;
 
-        const {
-            empId,
-            department,
-            name,
-            email,
-        } = employeeData;
-
-        // 4.1 Validate required fields*
         if (!empId || !name || !email) {
-
             failedEmployees.push({
                 row: i + 2,
                 empId: empId ?? null,
                 department: department ?? null,
                 name: name ?? null,
                 email: email ?? null,
-                reason:
-                    "Employee ID, name and email are required",
+                reason: "Employee ID, name and email are required",
             });
-
-            // Skip this row and process the next employee.
             continue;
         }
 
+        const normalizedEmpId = String(empId).trim();
+        const normalizedEmail = String(email).trim().toLowerCase();
+        const trimmedName = String(name).trim();
 
-        // 4.2 Normalize input data*
-        const normalizedEmpId =
-            String(empId).trim();
-
-        const normalizedEmail =
-            String(email)
-                .trim()
-                .toLowerCase();
-
-
-        // 4.3 Check whether employee already exists*
-        const existingEmployee =
-            await Employee.findOne({
-                $or: [
-                    { empId: normalizedEmpId },
-                    { email: normalizedEmail },
-                ],
-            });
-
-        if (existingEmployee) {
-
+        if (!EMAIL_REGEX.test(normalizedEmail)) {
             failedEmployees.push({
                 row: i + 2,
                 empId: normalizedEmpId,
                 department: department ?? null,
-                name: name ?? null,
+                name: trimmedName,
                 email: normalizedEmail,
-                reason:
-                    "Employee ID or email already exists",
+                reason: "Invalid email address",
             });
-
-            // This employee already exists.
-            // Do not create another account.
             continue;
         }
 
+        const existingEmployee = await Employee.findOne({
+            $or: [{ empId: normalizedEmpId }, { email: normalizedEmail }],
+        });
 
-        // 4.4 Generate temporary password*
-        const temporaryPassword =
-            crypto
-                .randomBytes(9)
-                .toString("base64")
-                .slice(0, 12);
+        if (existingEmployee) {
+            failedEmployees.push({
+                row: i + 2,
+                empId: normalizedEmpId,
+                department: department ?? null,
+                name: trimmedName,
+                email: normalizedEmail,
+                reason: "Employee ID or email already exists",
+            });
+            continue;
+        }
 
+        const temporaryPassword = crypto
+            .randomBytes(9)
+            .toString("base64")
+            .slice(0, 12);
 
-        // 4.5 Hash temporary password*
-        const passwordHash =
-            await hashPassword(
-                temporaryPassword
-            );
+        const passwordHash = await hashPassword(temporaryPassword);
 
-
-        // 4.6 Create employee in MongoDB*
         try {
+            const employee = await Employee.create({
+                empId: normalizedEmpId,
+                department: department ? String(department).trim() : "",
+                name: trimmedName,
+                email: normalizedEmail,
+                passwordHash,
+                role: "employee",
+                isFirstLogin: true,
+                isActive: true,
+            });
 
-            const employee =
-                await Employee.create({
-                    empId: normalizedEmpId,
-                    department,
-                    name,
-                    email: normalizedEmail,
-                    passwordHash,
-                    role: "employee",
-                    isFirstLogin: true,
-                    isActive: true,
-                });
-
-
-            // 4.7 Employee created successfully*
-
-            // Store the employee in the successful list.
-            // Email status starts as "pending" because
-            // the employee exists but the credential email
-            // has not been sent yet.
             createdEmployees.push({
                 row: i + 2,
                 employeeId: employee._id,
                 empId: normalizedEmpId,
-                name,
+                name: trimmedName,
                 email: normalizedEmail,
                 emailStatus: "pending",
             });
 
-            // 4.8 Send temporary credentials by email*
             try {
-
                 await sendEmployeeCredentialsToMail({
                     email: normalizedEmail,
-                    name,
+                    name: trimmedName,
                     temporaryPassword,
                 });
 
-                // Email was successfully sent.
                 employee.credentialsEmailStatus = "sent";
-
                 await employee.save();
 
-                // Email was successfully sent.
-                createdEmployees[
-                    createdEmployees.length - 1
-                ].emailStatus = "sent";
-
+                createdEmployees[createdEmployees.length - 1].emailStatus = "sent";
             } catch (emailError) {
+                console.error(`Failed to send email to ${normalizedEmail}:`, emailError.message);
 
-                // Employee was already created successfully.
-                // Only the email delivery failed.
-                console.error(
-                    `Failed to send email to ${normalizedEmail}:`
-                );
-
-                console.error(emailError);
-
-                // Employee was created successfully,
-                // but credential email delivery failed.
                 employee.credentialsEmailStatus = "failed";
-
                 await employee.save();
 
-                // Update the API response as well.
-                createdEmployees[
-                    createdEmployees.length - 1
-                ].emailStatus = "failed";
-
-                createdEmployees[
-                    createdEmployees.length - 1
-                ].emailReason =
-                    emailError.message ||
-                    "Failed to send email";
+                createdEmployees[createdEmployees.length - 1].emailStatus = "failed";
+                createdEmployees[createdEmployees.length - 1].emailReason =
+                    emailError.message || "Failed to send email";
             }
-
-
         } catch (error) {
-
-
-            // 4.9 Handle MongoDB duplicate-key error*
             if (error.code === 11000) {
-
                 failedEmployees.push({
                     row: i + 2,
                     empId: normalizedEmpId,
                     email: normalizedEmail,
-                    reason:
-                        "Employee ID or email already exists",
+                    reason: "Employee ID or email already exists",
                 });
-
-                // Only this row fails.
-                // Continue processing the remaining rows.
                 continue;
             }
-
-
-            // 4.10 Handle unexpected database errors*
-            
-            // Unexpected errors should not be silently ignored.
-            // Stop the import because this may indicate a
-            // database or server-level problem.
             throw error;
         }
     }
 
-    // 5. Return import summary**
     return {
         message: "Employee import completed",
-
-        // Total number of rows read from Excel.
         total: employees.length,
-
-        // Number of employees successfully created in MongoDB.
         created: createdEmployees.length,
-
-        // Number of employees that could not be created.
         failed: failedEmployees.length,
-
-        emailFailed: createdEmployees.filter(
-            employee =>
-                employee.emailStatus === "failed"
-        ).length,
-
-        // Successfully created employees.
-        // emailStatus tells whether credentials were sent.
+        emailFailed: createdEmployees.filter((e) => e.emailStatus === "failed").length,
         createdEmployees,
-
-        // Employees that were not created and the reason.
         failedEmployees,
     };
 };
 
-// Retrieve all employees (with optional search filter)
+// Retrieve all employees (excluding passwordHash)
 export const getEmployees = async (searchQuery = "") => {
     let query = {};
     if (searchQuery && typeof searchQuery === "string" && searchQuery.trim()) {
-        const regex = new RegExp(searchQuery.trim(), "i");
+        const escaped = searchQuery.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const regex = new RegExp(escaped, "i");
         query = {
             $or: [
                 { name: regex },
                 { email: regex },
                 { empId: regex },
-                { department: regex }
-            ]
+                { department: regex },
+            ],
         };
     }
-    return await Employee.find(query).sort({ createdAt: -1 }).lean();
+    return await Employee.find(query)
+        .select("-passwordHash")
+        .sort({ createdAt: -1 })
+        .lean();
 };
 
-// Retrieve employee by ID
+// Retrieve employee by ID (excluding passwordHash)
 export const getEmployeeById = async (id) => {
-    const employee = await Employee.findById(id).lean();
+    if (!mongoose.isValidObjectId(id)) {
+        throw new AppError("Invalid employee ID", 400);
+    }
+    const employee = await Employee.findById(id).select("-passwordHash").lean();
     if (!employee) {
-        throw new Error("Employee not found");
+        throw new AppError("Employee not found", 404);
     }
     return employee;
 };
 
 // Update employee details
 export const updateEmployee = async (id, body) => {
+    if (!mongoose.isValidObjectId(id)) {
+        throw new AppError("Invalid employee ID", 400);
+    }
     const { name, department, email } = body || {};
 
     if (!name || !email) {
-        throw new Error("Name and email are required");
+        throw new AppError("Name and email are required", 400);
     }
 
     const employee = await Employee.findById(id);
     if (!employee) {
-        throw new Error("Employee not found");
+        throw new AppError("Employee not found", 404);
     }
 
-    // Check if new email clashes with another employee
     const normalizedEmail = String(email).trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+        throw new AppError("Please provide a valid email address", 400);
+    }
+
     if (normalizedEmail !== employee.email) {
         const clash = await Employee.findOne({ email: normalizedEmail });
         if (clash) {
-            throw new Error("Email already registered to another employee");
+            throw new AppError("Email already registered to another employee", 409);
         }
     }
 
-    employee.name = name.trim();
-    employee.department = department ? department.trim() : "";
+    employee.name = String(name).trim();
+    employee.department = department ? String(department).trim() : "";
     employee.email = normalizedEmail;
 
     await employee.save();
-    return employee;
+
+    const safeEmployee = employee.toObject();
+    delete safeEmployee.passwordHash;
+    return safeEmployee;
 };
 
 // Toggle active status
 export const toggleEmployeeStatus = async (id) => {
+    if (!mongoose.isValidObjectId(id)) {
+        throw new AppError("Invalid employee ID", 400);
+    }
     const employee = await Employee.findById(id);
     if (!employee) {
-        throw new Error("Employee not found");
+        throw new AppError("Employee not found", 404);
     }
     employee.isActive = !employee.isActive;
     await employee.save();
-    return employee;
+
+    const safeEmployee = employee.toObject();
+    delete safeEmployee.passwordHash;
+    return safeEmployee;
 };
 
 // Delete employee
 export const deleteEmployee = async (id) => {
+    if (!mongoose.isValidObjectId(id)) {
+        throw new AppError("Invalid employee ID", 400);
+    }
     const employee = await Employee.findById(id);
     if (!employee) {
-        throw new Error("Employee not found");
+        throw new AppError("Employee not found", 404);
     }
     await Employee.deleteOne({ _id: id });
 };

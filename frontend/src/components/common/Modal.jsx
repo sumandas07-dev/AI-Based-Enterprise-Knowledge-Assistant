@@ -5,8 +5,10 @@ export const Modal = ({
   isOpen,
   onClose,
   title,
+  description,
   children,
   footer,
+  maxWidth = 'max-w-lg',
 }) => {
   useEffect(() => {
     const handleEscape = (e) => {
@@ -25,28 +27,36 @@ export const Modal = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
-      <div className="relative w-full max-w-lg bg-panel-light border border-border-subtle rounded-xl shadow-2xl flex flex-col max-h-[85vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border-subtle">
-          <h3 className="text-base font-semibold text-text-primary">{title}</h3>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        className={`relative w-full ${maxWidth} bg-surface border border-line rounded-xl shadow-xl flex flex-col max-h-[88vh]`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between px-6 py-4 border-b border-line">
+          <div>
+            <h3 className="text-base font-semibold text-ink">{title}</h3>
+            {description && (
+              <p className="text-xs text-ink-secondary mt-0.5">{description}</p>
+            )}
+          </div>
           <button
             onClick={onClose}
-            className="text-text-secondary hover:text-text-primary transition-colors p-1 rounded-lg hover:bg-panel-secondary"
+            className="text-ink-muted hover:text-ink transition-colors p-1 rounded-md hover:bg-subtle"
             aria-label="Close modal"
           >
-            <X size={18} />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Content */}
-        <div className="flex-1 px-6 py-4 overflow-y-auto text-sm text-text-secondary animate-fade-in">
+        <div className="flex-1 px-6 py-4 overflow-y-auto text-sm text-ink-secondary">
           {children}
         </div>
 
-        {/* Footer */}
         {footer && (
-          <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-border-subtle bg-panel-dark/50 rounded-b-xl">
+          <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-line bg-subtle/50 rounded-b-xl">
             {footer}
           </div>
         )}

@@ -1,15 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { settingsApi } from '../api/api';
+import { settingsApi, extractErrorMessage } from '../api/api';
 import { Button } from '../components/common/Button';
-import { Loader, Settings as SettingsIcon, Shield, Sliders, Bell, CheckCircle } from 'lucide-react';
+import { Skeleton } from '../components/common/Skeleton';
+import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { Settings as SettingsIcon, Shield, Sun, Moon } from 'lucide-react';
 
 export const Settings = () => {
+  const { theme, setTheme } = useTheme();
+  const { checkAuth, role } = useAuth();
+  const toast = useToast();
+
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('general'); // general, ai, notifications
-  
+  const [activeTab, setActiveTab] = useState('general');
   const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState(false);
 
   useEffect(() => {
     const fetchSettings = async () => {
@@ -17,192 +23,192 @@ export const Settings = () => {
       try {
         const data = await settingsApi.getSettings();
         setSettings(data);
+        if (data?.appearance?.theme) {
+          setTheme(data.appearance.theme);
+        }
       } catch (err) {
-        console.error('Failed to load settings:', err);
+        toast.error(extractErrorMessage(err, 'Failed to load settings.'));
       } finally {
         setLoading(false);
       }
     };
     fetchSettings();
-  }, []);
+  }, [setTheme]);
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (!settings) return;
     setSaving(true);
-    setSuccess(false);
     try {
-      await settingsApi.updateSettings(settings);
-      setSuccess(true);
-      setTimeout(() => setSuccess(false), 3000);
+      const updated = await settingsApi.updateSettings({
+        profile: settings.profile,
+        appearance: { theme },
+        notifications: settings.notifications,
+      });
+      setSettings(updated);
+      await checkAuth();
+      toast.success('Preferences saved successfully.');
     } catch (err) {
-      console.error('Failed to update settings:', err);
+      toast.error(extractErrorMessage(err, 'Failed to save preferences.'));
     } finally {
       setSaving(false);
     }
   };
 
-  const handleProfileChange = (field, value) => {
-    setSettings(prev => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        [field]: value
-      }
-    }));
-  };
-
-  const handleNotificationChange = (field, value) => {
-    setSettings(prev => ({
-      ...prev,
-      notifications: {
-        ...prev.notifications,
-        [field]: value
-      }
-    }));
-  };
-
-  const handleAiChange = (field, value) => {
-    setSettings(prev => ({
-      ...prev,
-      aiPreferences: {
-        ...prev.aiPreferences,
-        [field]: value
-      }
-    }));
-  };
-
-  if (loading) {
+  if (loading || !settings) {
     return (
-      <div className="h-full flex items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-3">
-          <Loader size={20} className="animate-spin text-accent-purple" />
-          <span className="text-xs text-text-secondary">Loading preferences...</span>
+      <div className="h-full overflow-y-auto bg-app p-6">
+        <div className="max-w-3xl mx-auto space-y-4">
+          <Skeleton className="h-12 w-48" />
+          <Skeleton className="h-64 w-full rounded-xl" />
         </div>
       </div>
     );
   }
 
   const tabs = [
-    { id: 'general', label: 'General Info', icon: SettingsIcon },
-    { id: 'ai', label: 'RAG Model Preferences', icon: Sliders },
-    { id: 'security', label: 'Security & Access', icon: Shield },
+    { id: 'general', label: 'Profile & Appearance', icon: SettingsIcon },
+    { id: 'security', label: 'Security & Session', icon: Shield },
   ];
 
   return (
-    <div className="h-full w-full overflow-y-auto bg-background p-6">
+    <div className="h-full w-full overflow-y-auto bg-app p-4 sm:p-6">
       <div className="max-w-3xl mx-auto flex flex-col gap-6">
-        
-        {/* Header Title */}
-        <div className="border-b border-border-subtle pb-5">
-          <h2 className="text-base font-bold text-white">System Settings</h2>
-          <p className="text-xs text-text-secondary mt-0.5 font-medium">Fine-tune system variables, profile names, and RAG configurations.</p>
+        <div className="border-b border-line pb-5">
+          <h2 className="text-lg font-semibold text-ink">Settings</h2>
+          <p className="text-xs text-ink-secondary mt-0.5">
+            Manage your profile details, theme preference, and session security.
+          </p>
         </div>
 
         <div className="flex flex-col md:flex-row gap-6 items-start">
-          {/* Tabs Selector List (Left Side) */}
-          <div className="w-full md:w-56 shrink-0 flex flex-col gap-1 bg-panel-dark/30 border border-border-subtle p-2 rounded-xl">
+          <div className="w-full md:w-56 shrink-0 flex flex-col gap-1 bg-surface border border-line p-2 rounded-xl">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-semibold text-left transition-colors ${
-                  activeTab === tab.id
-                    ? 'bg-panel-secondary text-white border-l-2 border-accent-purple'
-                    : 'text-text-secondary hover:text-text-primary hover:bg-panel-secondary/30'
-                }`}
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${activeTab === tab.id
+                    ? 'bg-brand-soft text-brand'
+                    : 'text-ink-secondary hover:text-ink hover:bg-subtle'
+                  }`}
               >
-                <tab.icon size={14} className="shrink-0" />
+                <tab.icon className="h-4 w-4 shrink-0" />
                 <span>{tab.label}</span>
               </button>
             ))}
           </div>
 
-          {/* Form Content panel */}
-          <form onSubmit={handleSave} className="flex-1 w-full bg-panel-light border border-border-subtle p-6 rounded-xl flex flex-col gap-5 shadow-lg">
-            
+          <form
+            onSubmit={handleSave}
+            className="flex-1 w-full bg-surface border border-line p-6 rounded-xl flex flex-col gap-5 shadow-xs"
+          >
             {activeTab === 'general' && (
-              <div className="flex flex-col gap-4 animate-fade-in">
-                <h3 className="text-xs font-bold text-white uppercase tracking-wider mb-2">User Profile Summary</h3>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-text-secondary uppercase">Full Name</label>
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-ink-secondary mb-1.5">
+                    Full Name
+                  </label>
                   <input
                     type="text"
-                    value={settings.profile.name}
-                    onChange={(e) => handleProfileChange('name', e.target.value)}
-                    className="px-3.5 py-2 bg-panel-dark border border-border-subtle focus:border-border-focus text-xs text-text-primary rounded-lg focus:outline-none transition-colors"
+                    required
+                    value={settings.profile?.name || ''}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        profile: { ...prev.profile, name: e.target.value },
+                      }))
+                    }
+                    className="w-full px-3.5 py-2 bg-app border border-line focus:border-brand text-sm text-ink rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/20"
                   />
                 </div>
-                <div className="flex flex-col gap-1 mt-1">
-                  <label className="text-[10px] font-bold text-text-secondary uppercase">Email Address</label>
+
+                {role === 'admin' && (
+                  <div>
+                    <label className="block text-xs font-medium text-ink-secondary mb-1.5">
+                      Company Name
+                    </label>
+                    <input
+                      type="text"
+                      value={settings.profile?.company_name || ''}
+                      onChange={(e) =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          profile: { ...prev.profile, company_name: e.target.value },
+                        }))
+                      }
+                      className="w-full px-3.5 py-2 bg-app border border-line focus:border-brand text-sm text-ink rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/20"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-ink-secondary mb-1.5">
+                    Email Address
+                  </label>
                   <input
                     type="email"
-                    value={settings.profile.email}
-                    onChange={(e) => handleProfileChange('email', e.target.value)}
-                    className="px-3.5 py-2 bg-panel-dark border border-border-subtle focus:border-border-focus text-xs text-text-primary rounded-lg focus:outline-none transition-colors"
+                    disabled
+                    value={settings.profile?.email || ''}
+                    className="w-full px-3.5 py-2 bg-subtle border border-line text-sm text-ink-muted rounded-lg cursor-not-allowed"
                   />
                 </div>
-              </div>
-            )}
 
-            {activeTab === 'ai' && (
-              <div className="flex flex-col gap-4 animate-fade-in">
-                <h3 className="text-xs font-bold text-white uppercase tracking-wider mb-2">LLM Generation Hyperparameters</h3>
-                
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-text-secondary uppercase">Generation LLM Model</label>
-                  <select
-                    value={settings.aiPreferences.model}
-                    onChange={(e) => handleAiChange('model', e.target.value)}
-                    className="px-3.5 py-2 bg-panel-dark border border-border-subtle focus:border-border-focus text-xs text-text-primary rounded-lg focus:outline-none transition-colors appearance-none cursor-pointer"
-                  >
-                    <option value="llama-3.3-70b-versatile">Llama 3.3 70B (Default Groq Model)</option>
-                    <option value="llama3-8b-8192">Llama 3 8B (Fast Inferences)</option>
-                    <option value="mixtral-8x7b-32768">Mixtral 8x7B (Robust MoE)</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-col gap-1 mt-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold text-text-secondary uppercase">Temperature: {settings.aiPreferences.temperature}</label>
-                    <span className="text-[9px] font-semibold text-text-secondary/50 uppercase">Determines creativity/strictness</span>
+                <div>
+                  <span className="block text-xs font-medium text-ink-secondary mb-2">
+                    Interface Theme
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setTheme('light')}
+                      className={`flex items-center justify-center gap-2 py-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${theme === 'light'
+                          ? 'border-brand bg-brand-soft text-brand'
+                          : 'border-line bg-app text-ink-secondary hover:text-ink'
+                        }`}
+                    >
+                      <Sun className="h-4 w-4" />
+                      Light Mode
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTheme('dark')}
+                      className={`flex items-center justify-center gap-2 py-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${theme === 'dark'
+                          ? 'border-brand bg-brand-soft text-brand'
+                          : 'border-line bg-app text-ink-secondary hover:text-ink'
+                        }`}
+                    >
+                      <Moon className="h-4 w-4" />
+                      Dark Mode
+                    </button>
                   </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    value={settings.aiPreferences.temperature}
-                    onChange={(e) => handleAiChange('temperature', parseFloat(e.target.value))}
-                    className="w-full h-1 bg-panel-dark rounded-lg appearance-none cursor-pointer accent-accent-purple my-2.5"
-                  />
                 </div>
               </div>
             )}
 
             {activeTab === 'security' && (
-              <div className="flex flex-col gap-4 animate-fade-in">
-                <h3 className="text-xs font-bold text-white uppercase tracking-wider mb-2">Access Credentials Configuration</h3>
-                <div className="text-xs text-text-secondary leading-relaxed bg-panel-dark/50 border border-border-subtle p-4 rounded-xl">
-                  Authentication modules are bypassed in this visual development layout configuration (Phase 1). Direct key tokens configuration can be updated in the system `.env` file configuration list.
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-ink">Session & Access Control</h3>
+                <div className="text-xs text-ink-secondary leading-relaxed bg-app border border-line p-4 rounded-lg space-y-2">
+                  <p>
+                    Your session is authenticated via HTTP-only JWT cookies with automatic refresh-token rotation.
+                  </p>
+                  <p>
+                    Role: <strong className="text-ink uppercase">{role}</strong>
+                    {settings.profile?.empId ? ` • Employee ID: ${settings.profile.empId}` : ''}
+                    {settings.profile?.department ? ` • Department: ${settings.profile.department}` : ''}
+                  </p>
                 </div>
               </div>
             )}
 
-            {/* Bottom Actions */}
-            <div className="flex items-center justify-between border-t border-border-subtle/50 pt-4.5 mt-2">
-              <div className="flex items-center gap-2">
-                {success && (
-                  <span className="text-xs text-green-400 flex items-center gap-1.5 animate-fade-in font-medium">
-                    <CheckCircle size={13} />
-                    Settings saved successfully!
-                  </span>
-                )}
+            {activeTab === 'general' && (
+              <div className="flex justify-end border-t border-line pt-4">
+                <Button type="submit" loading={saving} size="sm">
+                  Save Changes
+                </Button>
               </div>
-              <Button type="submit" loading={saving} size="sm">
-                Save Preferences
-              </Button>
-            </div>
-
+            )}
           </form>
         </div>
       </div>

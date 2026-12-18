@@ -1,34 +1,64 @@
 @import "tailwindcss";
 
-@theme {
-  --color-background: #0b0d10;
-  
-  --color-panel-dark: #111418;
-  --color-panel-light: #15181d;
-  --color-panel-secondary: #1b1f24;
-  
-  --color-card-primary: #1b1f24;
-  --color-card-secondary: #20242a;
-  
-  --color-accent-purple: #7c5cff;
-  --color-accent-purpleHover: #8b5cf6;
-  
-  --color-text-primary: #ffffff;
-  --color-text-secondary: #9e9e9e;
-  
-  --color-border-subtle: #20242a;
-  --color-border-focus: #7c5cff;
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-app: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-elevated: #ffffff;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --accent-primary: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.08);
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #cbd5e1;
 }
 
-@utility drag-over {
-  border-color: #7c5cff !important;
-  background-color: rgba(124, 92, 255, 0.05) !important;
+.dark {
+  --bg-app: #090b10;
+  --bg-surface: #10131a;
+  --bg-subtle: #161b24;
+  --bg-elevated: #1b212c;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --border-subtle: #1e2532;
+  --border-strong: #2d3748;
+  --accent-primary: #6366f1;
+  --accent-hover: #4f46e5;
+  --accent-soft: rgba(99, 102, 241, 0.14);
+  --scrollbar-track: #090b10;
+  --scrollbar-thumb: #262f3f;
+}
+
+@theme {
+  --color-app: var(--bg-app);
+  --color-surface: var(--bg-surface);
+  --color-subtle: var(--bg-subtle);
+  --color-elevated: var(--bg-elevated);
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-line: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+  --color-brand: var(--accent-primary);
+  --color-brand-hover: var(--accent-hover);
+  --color-brand-soft: var(--accent-soft);
 }
 
 @layer base {
+  html,
   body {
-    @apply bg-background text-text-primary antialiased;
-    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }
 
@@ -39,14 +69,14 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0d10;
+  background: var(--scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #20242a;
-  border-radius: 4px;
+  background: var(--scrollbar-thumb);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #7c5cff;
+  background: var(--accent-primary);
 }

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Mail, ArrowLeft, Loader, Shield, User } from 'lucide-react';
+import { extractErrorMessage } from '../../api/api';
+import { Mail, ArrowLeft, Shield, User } from 'lucide-react';
 import { Button } from '../../components/common/Button';
 
 export const ForgotPassword = () => {
@@ -20,24 +21,24 @@ export const ForgotPassword = () => {
     setError('');
     setSuccess(false);
 
-    if (!email) {
-      setError('Please provide your email address.');
+    if (!email.trim()) {
+      setError('Please enter your email address.');
       return;
     }
 
     setLoading(true);
     try {
-      await forgotPassword(email, role);
+      await forgotPassword(email.trim(), role);
       setSuccess(true);
-      // Wait a moment and navigate to reset password page
       setTimeout(() => {
-        navigate('/reset-password', { state: { email, role } });
-      }, 2000);
+        navigate('/reset-password', { state: { email: email.trim(), role } });
+      }, 1400);
     } catch (err) {
-      console.error(err);
       setError(
-        err.response?.data?.message || 
-        'Failed to initiate password reset. Please verify your email and role selection.'
+        extractErrorMessage(
+          err,
+          'Unable to send OTP. Please check your email and selected role.'
+        )
       );
     } finally {
       setLoading(false);
@@ -45,108 +46,90 @@ export const ForgotPassword = () => {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-tr from-slate-900 via-indigo-950 to-slate-900 px-4 py-12 sm:px-6 lg:px-8">
-      <div className="w-full max-w-md space-y-8 rounded-2xl border border-indigo-900/30 bg-slate-950/80 p-8 shadow-2xl backdrop-blur-xl">
-        <div>
-          <Link to="/login" className="inline-flex items-center gap-2 text-sm text-indigo-400 hover:text-indigo-300">
-            <ArrowLeft className="h-4 w-4" />
-            Back to login
-          </Link>
-          <h2 className="mt-6 text-3xl font-extrabold tracking-tight text-white">
-            Forgot Password
-          </h2>
-          <p className="mt-2 text-sm text-slate-400">
-            Enter your email to receive a password reset OTP code
+    <div className="min-h-screen flex flex-col justify-center bg-app text-ink px-4 py-12">
+      <div className="w-full max-w-md mx-auto">
+        <Link
+          to="/login"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-ink mb-6"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to sign in
+        </Link>
+
+        <div className="rounded-xl border border-line bg-surface p-6 sm:p-8 shadow-sm">
+          <h1 className="text-lg font-semibold text-ink">Forgot Password</h1>
+          <p className="mt-1 text-xs text-ink-secondary mb-6">
+            Enter your registered email address to receive a 6-digit verification OTP.
           </p>
-        </div>
 
-        {error && (
-          <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">
-            {error}
-          </div>
-        )}
+          {error && (
+            <div className="mb-5 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-600 dark:text-red-400">
+              {error}
+            </div>
+          )}
 
-        {success && (
-          <div className="rounded-lg border border-green-500/20 bg-green-500/10 p-4 text-sm text-green-400">
-            OTP code sent successfully! Redirecting to verification...
-          </div>
-        )}
+          {success && (
+            <div className="mb-5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              OTP sent to {email}. Redirecting to verification...
+            </div>
+          )}
 
-        <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
-          <div className="space-y-4 rounded-md shadow-sm">
-            {/* Role Selection Tabs */}
+          <form className="space-y-5" onSubmit={handleSubmit}>
             <div>
-              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                Select Account Role
-              </label>
-              <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg bg-slate-900 p-1 border border-slate-800">
+              <span className="block text-xs font-medium text-ink-secondary mb-2">
+                Account Role
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-subtle p-1 border border-line">
                 <button
                   type="button"
                   onClick={() => setRole('employee')}
-                  className={`flex items-center justify-center gap-2 rounded-md py-2 text-sm font-medium transition-all ${
+                  className={`flex items-center justify-center gap-2 rounded-md py-2 text-xs font-medium transition-colors cursor-pointer ${
                     role === 'employee'
-                      ? 'bg-indigo-600 text-white shadow-md'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-surface text-ink shadow-sm border border-line'
+                      : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
-                  <User className="h-4 w-4" />
+                  <User className="h-3.5 w-3.5" />
                   Employee
                 </button>
                 <button
                   type="button"
                   onClick={() => setRole('admin')}
-                  className={`flex items-center justify-center gap-2 rounded-md py-2 text-sm font-medium transition-all ${
+                  className={`flex items-center justify-center gap-2 rounded-md py-2 text-xs font-medium transition-colors cursor-pointer ${
                     role === 'admin'
-                      ? 'bg-indigo-600 text-white shadow-md'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-surface text-ink shadow-sm border border-line'
+                      : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
-                  <Shield className="h-4 w-4" />
+                  <Shield className="h-3.5 w-3.5" />
                   Administrator
                 </button>
               </div>
             </div>
 
-            {/* Email Field */}
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-slate-300">
+              <label htmlFor="email" className="block text-xs font-medium text-ink-secondary mb-1.5">
                 Email Address
               </label>
-              <div className="relative mt-1">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500">
-                  <Mail className="h-5 w-5" />
-                </div>
+              <div className="relative">
+                <Mail className="h-4 w-4 text-ink-muted absolute left-3.5 top-2.5 pointer-events-none" />
                 <input
                   id="email"
-                  name="email"
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="block w-full rounded-lg border border-slate-800 bg-slate-900 pl-10 pr-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 sm:text-sm"
-                  placeholder="name@enterprise.com"
+                  className="w-full rounded-lg border border-line bg-surface pl-10 pr-3.5 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
+                  placeholder="name@company.com"
                 />
               </div>
             </div>
-          </div>
 
-          <div>
-            <Button
-              type="submit"
-              disabled={loading || success}
-              className="w-full flex justify-center py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg transition-all focus:ring-2 focus:ring-offset-2 focus:ring-indigo-600"
-            >
-              {loading ? (
-                <span className="flex items-center gap-2">
-                  <Loader className="h-5 w-5 animate-spin" />
-                  Sending OTP...
-                </span>
-              ) : (
-                'Request Reset Link'
-              )}
+            <Button type="submit" loading={loading} disabled={success} className="w-full py-2.5">
+              Send Verification OTP
             </Button>
-          </div>
-        </form>
+          </form>
+        </div>
       </div>
     </div>
   );

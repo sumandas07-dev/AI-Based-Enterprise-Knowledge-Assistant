@@ -11,12 +11,12 @@ import {
 } from "../controllers/employee.controller.js";
 
 import { uploadExcel } from "../middleware/upload.middleware.js";
-import { authenticateUser, requireAdmin } from "../middleware/auth.middleware.js";
+import { authenticateUser, requirePasswordResetCompleted, requireAdmin } from "../middleware/auth.middleware.js";
 
 const router = Router();
 
 // Apply admin protection to all employee routes
-router.use(authenticateUser, requireAdmin);
+router.use(authenticateUser, requirePasswordResetCompleted, requireAdmin);
 
 // View employee list
 router.get("/", getEmployeesController);

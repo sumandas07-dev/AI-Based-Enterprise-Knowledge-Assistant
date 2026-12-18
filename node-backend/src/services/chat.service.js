@@ -2,8 +2,29 @@ import mongoose from "mongoose";
 
 import Chat from "../models/chat.schema.js";
 import Message from "../models/messages.schema.js";
+import Document from "../models/document.schema.js";
 import { queryAI } from "./ai.service.js";
+import { AppError } from "../utils/AppError.js";
 
+const validateAuthorizedDocument = async (documentId) => {
+    if (!documentId) return null;
+    if (!mongoose.isValidObjectId(documentId)) {
+        throw new AppError("Invalid document ID", 400);
+    }
+    const doc = await Document.findOne({
+        _id: documentId,
+        status: "completed",
+    })
+        .select("_id")
+        .lean();
+    if (!doc) {
+        throw new AppError(
+            "Selected document was not found or is not yet indexed.",
+            404
+        );
+    }
+    return doc._id.toString();
+};
 
 // Create a new chat
 export const createChat = async (
@@ -11,68 +32,41 @@ export const createChat = async (
     title = "New Chat",
     documentId = null
 ) => {
-
     if (!employeeId) {
-        throw new Error("Employee ID is required");
+        throw new AppError("Employee ID is required", 401);
     }
 
-    // Validate ObjectIds before sending them to MongoDB
     if (!mongoose.isValidObjectId(employeeId)) {
-        throw new Error("Invalid employee ID");
+        throw new AppError("Invalid employee ID", 400);
     }
 
-    if (documentId && !mongoose.isValidObjectId(documentId)) {
-        throw new Error("Invalid document ID");
-    }
+    const validatedDocId = await validateAuthorizedDocument(documentId);
 
     const chat = await Chat.create({
         employeeId,
         title,
-        documentId,
+        documentId: validatedDocId,
     });
 
     return chat;
 };
 
-
-// Get all chats belonging to an employee
+// Get all chats belonging to an employee/user
 export const getEmployeeChats = async (employeeId) => {
-
-    if (!employeeId) {
-        throw new Error("Employee ID is required");
+    if (!employeeId || !mongoose.isValidObjectId(employeeId)) {
+        throw new AppError("Invalid user ID", 400);
     }
 
-    if (!mongoose.isValidObjectId(employeeId)) {
-        throw new Error("Invalid employee ID");
-    }
-
-    const chats = await Chat.find({
-        employeeId,
-    })
-        .sort({ updatedAt: -1 })
-        .lean();
-
-    return chats;
+    return await Chat.find({ employeeId }).sort({ updatedAt: -1 }).lean();
 };
 
-
-// Get one chat belonging to the employee
+// Get one chat belonging to the user
 export const getChatById = async (chatId, employeeId) => {
-
-    if (!chatId) {
-        throw new Error("Chat ID is required");
+    if (!chatId || !mongoose.isValidObjectId(chatId)) {
+        throw new AppError("Invalid chat ID", 400);
     }
-
-    if (!mongoose.isValidObjectId(chatId)) {
-        throw new Error("Invalid chat ID");
-    }
-
-    if (!employeeId) {
-        throw new Error("Employee ID is required");
-    }
-
-    if (!mongoose.isValidObjectId(employeeId)) {
-        throw new Error("Invalid employee ID");
+    if (!employeeId || !mongoose.isValidObjectId(employeeId)) {
+        throw new AppError("Invalid user ID", 400);
     }
 
     const chat = await Chat.findOne({
@@ -81,28 +75,17 @@ export const getChatById = async (chatId, employeeId) => {
     }).lean();
 
     if (!chat) {
-        throw new Error("Chat not found");
+        throw new AppError("Chat not found", 404);
     }
 
     return chat;
 };
 
-
 // Get a chat along with all of its messages
-export const getChatWithMessages = async (
-    chatId,
-    employeeId
-) => {
+export const getChatWithMessages = async (chatId, employeeId) => {
+    const chat = await getChatById(chatId, employeeId);
 
-    // First verify ownership
-    const chat = await getChatById(
-        chatId,
-        employeeId
-    );
-
-    const messages = await Message.find({
-        chatId,
-    })
+    const messages = await Message.find({ chatId })
         .sort({ createdAt: 1 })
         .lean();
 
@@ -112,69 +95,54 @@ export const getChatWithMessages = async (
     };
 };
 
-
 // Get the previous 5 messages for AI context
-export const getPreviousMessages = async (chatId) => {
-
-    if (!chatId) {
-        throw new Error("Chat ID is required");
+export const getPreviousMessages = async (chatId, beforeDate = null) => {
+    if (!chatId || !mongoose.isValidObjectId(chatId)) {
+        throw new AppError("Invalid chat ID", 400);
     }
 
-    if (!mongoose.isValidObjectId(chatId)) {
-        throw new Error("Invalid chat ID");
+    const filter = { chatId };
+    if (beforeDate) {
+        filter.createdAt = { $lt: beforeDate };
     }
 
-    const messages = await Message.find({
-        chatId,
-    })
+    const messages = await Message.find(filter)
         .sort({ createdAt: -1 })
         .limit(5)
         .lean();
 
-    // MongoDB returned newest → oldest.
-    // AI should receive oldest → newest.
     return messages.reverse();
 };
 
 export const sendMessage = async (
     chatId,
     employeeId,
-    content
+    content,
+    documentIdOverride = undefined
 ) => {
+    const chat = await getChatById(chatId, employeeId);
 
-    // 1. Verify chat exists and belongs to employee
-    const chat = await getChatById(
-        chatId,
-        employeeId
-    );
-
-    // 2. Validate message
     if (typeof content !== "string") {
-        throw new Error("Message must be a string");
+        throw new AppError("Message must be a string", 400);
     }
 
     const messageContent = content.trim();
-
     if (!messageContent) {
-        throw new Error("Message cannot be empty");
+        throw new AppError("Message cannot be empty", 400);
     }
 
-    // 3. Get previous 5 messages BEFORE saving
-    //    the current user message.
-    const previousMessages = await getPreviousMessages(
-        chatId
-    );
+    // Resolve document scope: explicit override (including null for All Documents) or chat's stored documentId
+    let effectiveDocId = chat.documentId ? chat.documentId.toString() : null;
+    if (documentIdOverride !== undefined) {
+        effectiveDocId = await validateAuthorizedDocument(documentIdOverride);
+    }
 
-    // 4. Convert MongoDB messages into the format
-    //    expected by the Python AI service.
-    const chatHistory = previousMessages.map(
-        (message) => ({
-            role: message.role,
-            content: message.content,
-        })
-    );
+    const previousMessages = await getPreviousMessages(chatId);
+    const chatHistory = previousMessages.map((message) => ({
+        role: message.role,
+        content: message.content,
+    }));
 
-    // 5. Save current user message
     const userMessage = await Message.create({
         chatId,
         role: "user",
@@ -182,64 +150,117 @@ export const sendMessage = async (
     });
 
     try {
-
-        // 6. Ask the AI service
         const aiResponse = await queryAI({
             question: messageContent,
-            documentId: chat.documentId || null,
+            documentId: effectiveDocId,
             chatHistory,
         });
 
-        // 7. Validate AI response
         if (
             !aiResponse ||
             typeof aiResponse.answer !== "string" ||
             !aiResponse.answer.trim()
         ) {
-            throw new Error("AI service returned an invalid response");
+            throw new AppError("AI service returned an invalid response", 502);
         }
 
-        // 8. Save assistant message
         const assistantMessage = await Message.create({
             chatId,
             role: "assistant",
             content: aiResponse.answer,
-            sources: Array.isArray(aiResponse.sources)
-                ? aiResponse.sources
-                : [],
+            sources: Array.isArray(aiResponse.sources) ? aiResponse.sources : [],
         });
 
-        // 9. Update chat's updatedAt
-        await Chat.findByIdAndUpdate(
-            chatId,
-            {
-                $currentDate: {
-                    updatedAt: true,
-                },
-            }
-        );
+        await Chat.findByIdAndUpdate(chatId, {
+            $currentDate: { updatedAt: true },
+        });
 
         return {
             userMessage,
             assistantMessage,
         };
-
     } catch (error) {
-
-        console.error(
-            "AI message processing failed:",
-            error
-        );
-
+        // Roll back orphaned user message if AI generation failed
+        await Message.deleteOne({ _id: userMessage._id }).catch(() => {});
         throw error;
     }
 };
 
+// Regenerate the last assistant response without creating a duplicate user message
+export const regenerateMessage = async (
+    chatId,
+    employeeId,
+    documentIdOverride = undefined
+) => {
+    const chat = await getChatById(chatId, employeeId);
+
+    const lastUserMessage = await Message.findOne({
+        chatId,
+        role: "user",
+    })
+        .sort({ createdAt: -1 })
+        .lean();
+
+    if (!lastUserMessage) {
+        throw new AppError("No user message found to regenerate from", 400);
+    }
+
+    let effectiveDocId = chat.documentId ? chat.documentId.toString() : null;
+    if (documentIdOverride !== undefined) {
+        effectiveDocId = await validateAuthorizedDocument(documentIdOverride);
+    }
+
+    const previousMessages = await getPreviousMessages(
+        chatId,
+        lastUserMessage.createdAt
+    );
+    const chatHistory = previousMessages.map((m) => ({
+        role: m.role,
+        content: m.content,
+    }));
+
+    const aiResponse = await queryAI({
+        question: lastUserMessage.content,
+        documentId: effectiveDocId,
+        chatHistory,
+    });
+
+    if (
+        !aiResponse ||
+        typeof aiResponse.answer !== "string" ||
+        !aiResponse.answer.trim()
+    ) {
+        throw new AppError("AI service returned an invalid response", 502);
+    }
+
+    // Remove previous assistant replies created after the last user message
+    await Message.deleteMany({
+        chatId,
+        role: "assistant",
+        createdAt: { $gte: lastUserMessage.createdAt },
+    });
+
+    const assistantMessage = await Message.create({
+        chatId,
+        role: "assistant",
+        content: aiResponse.answer,
+        sources: Array.isArray(aiResponse.sources) ? aiResponse.sources : [],
+    });
+
+    await Chat.findByIdAndUpdate(chatId, {
+        $currentDate: { updatedAt: true },
+    });
+
+    return {
+        userMessage: lastUserMessage,
+        assistantMessage,
+    };
+};
+
 // Rename a chat title
 export const renameChat = async (chatId, employeeId, newTitle) => {
-    // Verifies ownership
     await getChatById(chatId, employeeId);
-    
+
     const updatedChat = await Chat.findByIdAndUpdate(
         chatId,
         { title: newTitle },
@@ -251,12 +272,8 @@ export const renameChat = async (chatId, employeeId, newTitle) => {
 
 // Delete a chat and all its messages
 export const deleteChat = async (chatId, employeeId) => {
-    // Verifies ownership
     await getChatById(chatId, employeeId);
 
-    // Delete messages
     await Message.deleteMany({ chatId });
-
-    // Delete chat session
     await Chat.deleteOne({ _id: chatId });
 };

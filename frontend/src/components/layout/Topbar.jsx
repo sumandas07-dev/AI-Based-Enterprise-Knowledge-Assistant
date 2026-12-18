@@ -1,66 +1,121 @@
-import React from 'react';
-import { Menu, LogOut, Moon } from 'lucide-react';
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Menu, LogOut, Moon, Sun, Settings } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
+import { ConfirmModal } from '../common/ConfirmModal';
+import { Badge } from '../common/Badge';
 
 export const Topbar = ({ title, onMobileMenuToggle }) => {
-  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const { user, role, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const handleLogout = async () => {
-    if (window.confirm("Are you sure you want to log out of your session?")) {
+    setLoggingOut(true);
+    try {
       await logout();
+      navigate('/login');
+    } finally {
+      setLoggingOut(false);
+      setConfirmLogout(false);
     }
   };
 
   const getInitials = (name) => {
-    if (!name) return 'US';
+    if (!name) return 'U';
     return name
       .split(' ')
-      .map(n => n[0])
+      .filter(Boolean)
+      .map((n) => n[0])
       .join('')
       .substring(0, 2)
       .toUpperCase();
   };
 
   return (
-    <header className="h-16 bg-panel-dark border-b border-border-subtle flex items-center justify-between px-6 z-10 shrink-0">
-      {/* Left side: Mobile menu & Title */}
-      <div className="flex items-center gap-4">
-        <button
-          onClick={onMobileMenuToggle}
-          className="lg:hidden text-text-secondary hover:text-text-primary p-1.5 rounded-lg hover:bg-panel-secondary focus:outline-none"
-          aria-label="Toggle mobile menu"
-        >
-          <Menu size={20} />
-        </button>
-        <h1 className="text-sm font-semibold text-white tracking-wide">{title}</h1>
-      </div>
-
-      {/* Right side: Settings & profile */}
-      <div className="flex items-center gap-4">
-        {/* Dark Theme indicator */}
-        <div className="flex items-center gap-1.5 px-2.5 py-1 bg-panel-light border border-border-subtle rounded-lg text-[10px] font-semibold text-text-secondary">
-          <Moon size={12} className="text-indigo-400" />
-          <span>Dark Mode</span>
-        </div>
-
-        {/* User profile */}
-        <div className="flex items-center gap-2.5 pl-4 border-l border-border-subtle">
-          <div className="flex flex-col text-right hidden sm:flex">
-            <span className="text-[11px] font-bold text-white">{user?.name || 'User'}</span>
-            <span className="text-[9px] text-text-secondary">{user?.email || ''}</span>
-          </div>
-          <div className="w-8 h-8 rounded-full bg-indigo-500/20 text-indigo-400 flex items-center justify-center border border-indigo-500/30 font-semibold text-xs shadow-md">
-            {getInitials(user?.name)}
-          </div>
+    <>
+      <header className="h-16 bg-surface border-b border-line flex items-center justify-between px-4 sm:px-6 z-10 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
           <button
-            onClick={handleLogout}
-            title="Log Out"
-            className="ml-2 p-1.5 rounded-lg text-text-secondary hover:text-red-400 hover:bg-panel-secondary/50 transition-colors"
+            onClick={onMobileMenuToggle}
+            className="lg:hidden text-ink-secondary hover:text-ink p-2 rounded-lg hover:bg-subtle transition-colors"
+            aria-label="Toggle navigation menu"
           >
-            <LogOut size={16} />
+            <Menu className="h-5 w-5" />
           </button>
+          <h1 className="text-sm sm:text-base font-semibold text-ink truncate">
+            {title}
+          </h1>
         </div>
-      </div>
-    </header>
+
+        <div className="flex items-center gap-2 sm:gap-3">
+          {/* Theme Switcher */}
+          <button
+            onClick={toggleTheme}
+            className="p-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-subtle border border-line transition-colors"
+            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label="Toggle color theme"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4 text-amber-400" />
+            ) : (
+              <Moon className="h-4 w-4 text-brand" />
+            )}
+          </button>
+
+          {/* Settings */}
+          <button
+            onClick={() => navigate('/settings')}
+            className="p-2 rounded-lg text-ink-secondary hover:text-ink hover:bg-subtle border border-line transition-colors"
+            title="Account & Settings"
+            aria-label="Account & Settings"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+
+          {/* User Profile */}
+          <div className="flex items-center gap-2.5 pl-2 sm:pl-3 border-l border-line">
+            <div className="hidden md:flex flex-col text-right">
+              <div className="flex items-center justify-end gap-1.5">
+                <span className="text-xs font-semibold text-ink">
+                  {user?.name || 'User'}
+                </span>
+                <Badge tone={role === 'admin' ? 'brand' : 'neutral'} className="text-[10px] py-0 px-1.5">
+                  {role === 'admin' ? 'Admin' : 'Employee'}
+                </Badge>
+              </div>
+              <span className="text-[11px] text-ink-muted">{user?.email || ''}</span>
+            </div>
+
+            <div className="w-8 h-8 rounded-full bg-brand-soft text-brand flex items-center justify-center border border-brand/20 font-semibold text-xs shrink-0">
+              {getInitials(user?.name)}
+            </div>
+
+            <button
+              onClick={() => setConfirmLogout(true)}
+              title="Log out"
+              aria-label="Log out"
+              className="p-2 rounded-lg text-ink-secondary hover:text-red-500 hover:bg-red-500/10 transition-colors"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <ConfirmModal
+        isOpen={confirmLogout}
+        onClose={() => setConfirmLogout(false)}
+        onConfirm={handleLogout}
+        loading={loggingOut}
+        title="Sign out"
+        message="Are you sure you want to sign out of your Enterprise Knowledge Assistant session?"
+        confirmLabel="Sign out"
+        variant="danger"
+      />
+    </>
   );
 };

@@ -1,28 +1,31 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Eye, EyeOff, Loader, Shield, User, Lock, Mail } from 'lucide-react';
+import { useTheme } from '../../context/ThemeContext';
+import { extractErrorMessage } from '../../api/api';
+import { Eye, EyeOff, Shield, User, Lock, Mail, BookOpen, Sun, Moon } from 'lucide-react';
 import { Button } from '../../components/common/Button';
 
 export const Login = () => {
   const navigate = useNavigate();
   const { login } = useAuth();
+  const { theme, toggleTheme } = useTheme();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('employee'); // 'employee' or 'admin'
+  const [role, setRole] = useState('employee');
   const [showPassword, setShowPassword] = useState(false);
-  
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [validationErrors, setValidationErrors] = useState({});
 
   const validateForm = () => {
     const errors = {};
-    if (!email) {
+    if (!email.trim()) {
       errors.email = 'Email address is required';
-    } else if (!/\S+@\S+\.\S+/.test(email)) {
-      errors.email = 'Email address is invalid';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      errors.email = 'Please enter a valid email address';
     }
 
     if (!password) {
@@ -37,8 +40,6 @@ export const Login = () => {
 
   const handleRoleChange = (newRole) => {
     setRole(newRole);
-    setEmail('');
-    setPassword('');
     setError('');
     setValidationErrors({});
   };
@@ -46,26 +47,27 @@ export const Login = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    
+
     if (!validateForm()) return;
 
     setLoading(true);
     try {
-      const response = await login(email, password, role);
+      const response = await login(email.trim(), password, role);
       if (response?.requiresPasswordReset) {
-        navigate('/reset-password', { state: { email, role, isFirstLogin: true } });
+        navigate('/reset-password', {
+          state: { email: email.trim(), role, isFirstLogin: true },
+        });
+      } else if (role === 'admin') {
+        navigate('/admin');
       } else {
-        if (role === 'admin') {
-          navigate('/admin');
-        } else {
-          navigate('/dashboard');
-        }
+        navigate('/dashboard');
       }
     } catch (err) {
-      console.error(err);
       setError(
-        err.response?.data?.message || 
-        'Invalid credentials. Please verify your email, password, and selected role.'
+        extractErrorMessage(
+          err,
+          'Invalid credentials. Please verify your email, password, and role.'
+        )
       );
     } finally {
       setLoading(false);
@@ -73,70 +75,74 @@ export const Login = () => {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-tr from-slate-900 via-indigo-950 to-slate-900 px-4 py-12 sm:px-6 lg:px-8">
-      <div className="w-full max-w-md space-y-8 rounded-2xl border border-indigo-900/30 bg-slate-950/80 p-8 shadow-2xl backdrop-blur-xl">
-        <div className="text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600/10 text-indigo-400 border border-indigo-500/20">
-            <Shield className="h-8 w-8 animate-pulse" />
+    <div className="min-h-screen flex flex-col justify-center bg-app text-ink px-4 py-12 relative">
+      <button
+        onClick={toggleTheme}
+        className="absolute top-5 right-5 p-2 rounded-lg bg-surface border border-line text-ink-secondary hover:text-ink transition-colors"
+        aria-label="Toggle theme"
+      >
+        {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-brand" />}
+      </button>
+
+      <div className="w-full max-w-md mx-auto">
+        <div className="flex flex-col items-center text-center mb-8">
+          <div className="h-11 w-11 rounded-xl bg-brand text-white flex items-center justify-center shadow-sm mb-4">
+            <BookOpen className="h-5 w-5" />
           </div>
-          <h2 className="mt-6 text-3xl font-extrabold tracking-tight text-white">
-            Knowledge Assistant
-          </h2>
-          <p className="mt-2 text-sm text-slate-400">
-            Sign in to access your enterprise workspace
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">
+            Enterprise Knowledge Assistant
+          </h1>
+          <p className="mt-1.5 text-sm text-ink-secondary">
+            Sign in to access your workspace
           </p>
         </div>
 
-        {error && (
-          <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">
-            {error}
-          </div>
-        )}
+        <div className="rounded-xl border border-line bg-surface p-6 sm:p-8 shadow-sm">
+          {error && (
+            <div className="mb-5 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-600 dark:text-red-400">
+              {error}
+            </div>
+          )}
 
-        <form className="mt-8 space-y-6" onSubmit={handleSubmit} noValidate>
-          <div className="space-y-4 rounded-md shadow-sm">
-            {/* Role Selection Tabs */}
+          <form className="space-y-5" onSubmit={handleSubmit} noValidate>
             <div>
-              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                Select Workspace Role
-              </label>
-              <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg bg-slate-900 p-1 border border-slate-800">
+              <span className="block text-xs font-medium text-ink-secondary mb-2">
+                Workspace Role
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-subtle p-1 border border-line">
                 <button
                   type="button"
                   onClick={() => handleRoleChange('employee')}
-                  className={`flex items-center justify-center gap-2 rounded-md py-2 text-sm font-medium transition-all ${
+                  className={`flex items-center justify-center gap-2 rounded-md py-2 text-xs font-medium transition-colors cursor-pointer ${
                     role === 'employee'
-                      ? 'bg-indigo-600 text-white shadow-md'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-surface text-ink shadow-sm border border-line'
+                      : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
-                  <User className="h-4 w-4" />
+                  <User className="h-3.5 w-3.5" />
                   Employee
                 </button>
                 <button
                   type="button"
                   onClick={() => handleRoleChange('admin')}
-                  className={`flex items-center justify-center gap-2 rounded-md py-2 text-sm font-medium transition-all ${
+                  className={`flex items-center justify-center gap-2 rounded-md py-2 text-xs font-medium transition-colors cursor-pointer ${
                     role === 'admin'
-                      ? 'bg-indigo-600 text-white shadow-md'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-surface text-ink shadow-sm border border-line'
+                      : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
-                  <Shield className="h-4 w-4" />
+                  <Shield className="h-3.5 w-3.5" />
                   Administrator
                 </button>
               </div>
             </div>
 
-            {/* Email Field */}
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-slate-300">
+              <label htmlFor="email" className="block text-xs font-medium text-ink-secondary mb-1.5">
                 Email Address
               </label>
-              <div className="relative mt-1">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500">
-                  <Mail className="h-5 w-5" />
-                </div>
+              <div className="relative">
+                <Mail className="h-4 w-4 text-ink-muted absolute left-3.5 top-2.5 pointer-events-none" />
                 <input
                   id="email"
                   name="email"
@@ -145,26 +151,32 @@ export const Login = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className={`block w-full rounded-lg border bg-slate-900 pl-10 pr-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 sm:text-sm ${
-                    validationErrors.email ? 'border-red-500' : 'border-slate-800'
+                  className={`w-full rounded-lg border bg-surface pl-10 pr-3.5 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand transition-colors ${
+                    validationErrors.email ? 'border-red-500' : 'border-line'
                   }`}
-                  placeholder="name@enterprise.com"
+                  placeholder="name@company.com"
                 />
               </div>
               {validationErrors.email && (
-                <p className="mt-1 text-xs text-red-400">{validationErrors.email}</p>
+                <p className="mt-1 text-xs text-red-500">{validationErrors.email}</p>
               )}
             </div>
 
-            {/* Password Field */}
             <div>
-              <label htmlFor="password" className="block text-sm font-medium text-slate-300">
-                Password
-              </label>
-              <div className="relative mt-1">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-500">
-                  <Lock className="h-5 w-5" />
-                </div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="password" className="block text-xs font-medium text-ink-secondary">
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  state={{ role }}
+                  className="text-xs font-medium text-brand hover:text-brand-hover"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+              <div className="relative">
+                <Lock className="h-4 w-4 text-ink-muted absolute left-3.5 top-2.5 pointer-events-none" />
                 <input
                   id="password"
                   name="password"
@@ -173,66 +185,39 @@ export const Login = () => {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className={`block w-full rounded-lg border bg-slate-900 pl-10 pr-10 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 sm:text-sm ${
-                    validationErrors.password ? 'border-red-500' : 'border-slate-800'
+                  className={`w-full rounded-lg border bg-surface pl-10 pr-10 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand transition-colors ${
+                    validationErrors.password ? 'border-red-500' : 'border-line'
                   }`}
                   placeholder="••••••••"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-500 hover:text-white"
+                  className="absolute right-3 top-2.5 text-ink-muted hover:text-ink"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
-                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
               {validationErrors.password && (
-                <p className="mt-1 text-xs text-red-400">{validationErrors.password}</p>
+                <p className="mt-1 text-xs text-red-500">{validationErrors.password}</p>
               )}
             </div>
-          </div>
 
-          <div className="flex items-center justify-between">
-            <div className="text-sm">
-              <Link
-                to="/forgot-password"
-                state={{ role }}
-                className="font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
-              >
-                Forgot your password?
+            <Button type="submit" loading={loading} className="w-full py-2.5">
+              Sign In
+            </Button>
+          </form>
+
+          {role === 'admin' && (
+            <div className="mt-6 pt-5 border-t border-line text-center text-xs text-ink-secondary">
+              Need to initialize or register an administrator?{' '}
+              <Link to="/signup" className="font-medium text-brand hover:text-brand-hover">
+                Admin registration
               </Link>
             </div>
-          </div>
-
-          <div>
-            <Button
-              type="submit"
-              disabled={loading}
-              className="w-full flex justify-center py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg transition-all focus:ring-2 focus:ring-offset-2 focus:ring-indigo-600"
-            >
-              {loading ? (
-                <span className="flex items-center gap-2">
-                  <Loader className="h-5 w-5 animate-spin" />
-                  Signing in...
-                </span>
-              ) : (
-                'Sign In'
-              )}
-            </Button>
-          </div>
-        </form>
-
-        {role === 'admin' && (
-          <div className="mt-6 text-center text-sm">
-            <span className="text-slate-400">Don't have an account? </span>
-            <Link
-              to="/signup"
-              className="font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
-            >
-              Sign up
-            </Link>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

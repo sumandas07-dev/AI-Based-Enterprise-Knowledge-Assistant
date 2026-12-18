@@ -1,41 +1,57 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { 
-  FileText, 
-  UploadCloud, 
-  Trash2, 
-  Loader, 
-  Search, 
-  CheckCircle2, 
+import { useNavigate } from 'react-router-dom';
+import {
+  FileText,
+  UploadCloud,
+  Trash2,
+  Search,
+  CheckCircle2,
   AlertCircle,
   Clock,
-  ExternalLink
+  RefreshCw,
+  Eye,
 } from 'lucide-react';
-import { documentApi } from '../../api/api';
+import { documentApi, extractErrorMessage } from '../../api/api';
 import { Button } from '../../components/common/Button';
+import { Badge } from '../../components/common/Badge';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { EmptyState } from '../../components/common/EmptyState';
+import { Skeleton } from '../../components/common/Skeleton';
+import { useToast } from '../../context/ToastContext';
+
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 export const AdminDocuments = () => {
+  const navigate = useNavigate();
+  const toast = useToast();
+
   const [documents, setDocuments] = useState([]);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [loading, setLoading] = useState(true);
-  
-  // Ingest upload states
+
   const [file, setFile] = useState(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState('');
-  const [uploadSuccess, setUploadSuccess] = useState(false);
-  
+  const [retryingId, setRetryingId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
   const fileInputRef = useRef(null);
 
-  const fetchDocs = async () => {
-    setLoading(true);
+  const fetchDocs = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const data = await documentApi.getDocuments();
       setDocuments(data);
     } catch (err) {
-      console.error('Failed to load documents:', err);
+      if (!silent) {
+        toast.error(extractErrorMessage(err, 'Failed to load documents.'));
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -43,229 +59,352 @@ export const AdminDocuments = () => {
     fetchDocs();
   }, []);
 
-  const handleFileChange = (e) => {
-    const selected = e.target.files[0];
-    if (selected && selected.type === 'application/pdf') {
-      setFile(selected);
-      setUploadError('');
-      setUploadSuccess(false);
-    } else {
+  // Poll while any document is in 'processing' state
+  useEffect(() => {
+    const hasProcessing = documents.some((d) => d.status === 'processing');
+    if (!hasProcessing) return undefined;
+    const timer = setInterval(() => fetchDocs(true), 4000);
+    return () => clearInterval(timer);
+  }, [documents]);
+
+  const validateAndSelectFile = (selected) => {
+    if (!selected) return;
+    if (selected.type !== 'application/pdf' && !selected.name.toLowerCase().endsWith('.pdf')) {
       setFile(null);
-      setUploadError('Only PDF files are supported.');
+      setUploadError('Only PDF files (.pdf) are supported.');
+      return;
     }
+    if (selected.size > MAX_PDF_BYTES) {
+      setFile(null);
+      setUploadError('File exceeds the 25MB maximum upload size.');
+      return;
+    }
+    setFile(selected);
+    setUploadError('');
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const dropped = e.dataTransfer.files?.[0];
+    if (dropped) validateAndSelectFile(dropped);
   };
 
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
-    if (!file) return;
+    if (!file || uploading) return;
 
     setUploading(true);
     setUploadProgress(0);
     setUploadError('');
-    setUploadSuccess(false);
 
     try {
-      await documentApi.uploadDocument(file, (progressEvent) => {
-        const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-        setUploadProgress(percent);
+      const res = await documentApi.uploadDocument(file, (progressEvent) => {
+        if (progressEvent.total) {
+          setUploadProgress(Math.round((progressEvent.loaded * 100) / progressEvent.total));
+        }
       });
-      setUploadSuccess(true);
+
+      const docStatus = res?.document?.status;
+      if (docStatus === 'completed') {
+        toast.success(`"${file.name}" uploaded and indexed into Pinecone.`);
+      } else {
+        toast.error(
+          res?.document?.errorMessage ||
+            res?.message ||
+            'File uploaded, but vector indexing failed.'
+        );
+      }
+
       setFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
-      fetchDocs();
+      await fetchDocs(true);
     } catch (err) {
-      console.error(err);
-      setUploadError(err.response?.data?.message || 'Failed to upload document.');
+      const msg = extractErrorMessage(err, 'Failed to upload document.');
+      setUploadError(msg);
+      toast.error(msg);
     } finally {
       setUploading(false);
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Delete this document? This will remove all mapped vectors from Pinecone as well.')) return;
+  const handleRetry = async (doc) => {
+    setRetryingId(doc._id);
     try {
-      await documentApi.deleteDocument(id);
-      fetchDocs();
+      const res = await documentApi.retryDocument(doc._id);
+      if (res?.document?.status === 'completed') {
+        toast.success(`"${doc.filename}" re-indexed successfully.`);
+      } else {
+        toast.error(res?.message || 'Re-indexing failed.');
+      }
+      await fetchDocs(true);
     } catch (err) {
-      console.error(err);
-      alert('Failed to delete document.');
+      toast.error(extractErrorMessage(err, 'Failed to retry indexing.'));
+    } finally {
+      setRetryingId(null);
     }
   };
 
-  // Filter local document listings by search string
-  const filteredDocs = documents.filter(doc => 
-    doc.filename.toLowerCase().includes(search.toLowerCase())
-  );
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await documentApi.deleteDocument(deleteTarget._id);
+      toast.success(`Deleted "${deleteTarget.filename}" and its vectors.`);
+      await fetchDocs(true);
+    } catch (err) {
+      toast.error(extractErrorMessage(err, 'Failed to delete document.'));
+    } finally {
+      setDeleting(false);
+      setDeleteTarget(null);
+    }
+  };
+
+  const formatSize = (bytes) => {
+    if (!bytes) return '—';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+  };
+
+  const filteredDocs = documents.filter((doc) => {
+    if (statusFilter !== 'all' && doc.status !== statusFilter) return false;
+    return doc.filename.toLowerCase().includes(search.toLowerCase());
+  });
 
   return (
-    <div className="p-6 text-slate-100 bg-slate-950 min-h-screen space-y-8">
-      {/* Header */}
-      <div>
-        <h1 className="text-3xl font-extrabold text-white tracking-tight">Knowledge Base Documents</h1>
-        <p className="mt-1 text-slate-400">Ingest corporate guidelines and PDF sheets into the AI vector indexing engine.</p>
-      </div>
+    <div className="h-full overflow-y-auto bg-app p-4 sm:p-6">
+      <div className="max-w-6xl mx-auto space-y-6">
+        <div>
+          <h2 className="text-xl font-semibold text-ink">Document Management</h2>
+          <p className="text-xs text-ink-secondary mt-0.5">
+            Upload corporate PDFs to Cloudinary, parse text, generate embeddings, and index in Pinecone.
+          </p>
+        </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Upload Panel */}
-        <div className="rounded-xl border border-slate-800 bg-slate-900/30 p-6 shadow-md h-fit space-y-4">
-          <h2 className="text-lg font-bold text-white">Upload PDF Document</h2>
-          
-          {uploadError && (
-            <div className="rounded border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-400 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{uploadError}</span>
-            </div>
-          )}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+          {/* Upload Panel */}
+          <div className="rounded-xl border border-line bg-surface p-5 space-y-4 shadow-xs">
+            <h3 className="text-sm font-semibold text-ink">Upload PDF Document</h3>
 
-          {uploadSuccess && (
-            <div className="rounded border border-green-500/20 bg-green-500/10 p-3 text-xs text-green-400 flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>Ingestion started successfully! Check index progress in the list.</span>
-            </div>
-          )}
-
-          <form onSubmit={handleUploadSubmit} className="space-y-4">
-            <div className="border-2 border-dashed border-slate-800 rounded-lg p-8 text-center hover:border-indigo-500/50 transition-colors">
-              <UploadCloud className="mx-auto h-10 w-10 text-slate-500" />
-              <p className="mt-2 text-sm text-slate-300">Choose PDF Document</p>
-              <input
-                type="file"
-                ref={fileInputRef}
-                accept=".pdf"
-                onChange={handleFileChange}
-                className="mt-4 text-xs text-slate-500 w-full"
-              />
-              {file && (
-                <p className="mt-2 text-xs font-mono text-indigo-400 truncate">{file.name}</p>
-              )}
-            </div>
-
-            {uploading && (
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs text-slate-400">
-                  <span>Uploading to Cloudinary & Ingesting...</span>
-                  <span>{uploadProgress}%</span>
-                </div>
-                <div className="w-full h-1.5 bg-slate-950 rounded overflow-hidden">
-                  <div className="h-full bg-indigo-600 transition-all duration-300" style={{ width: `${uploadProgress}%` }}></div>
-                </div>
+            {uploadError && (
+              <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-500 flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{uploadError}</span>
               </div>
             )}
 
-            <Button
-              type="submit"
-              disabled={!file || uploading}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-medium py-2.5 rounded-lg flex items-center justify-center gap-2 shadow-lg transition-colors"
-            >
-              {uploading ? (
-                <>
-                  <Loader className="h-4 w-4 animate-spin" />
-                  Indexing vectors...
-                </>
-              ) : (
-                'Start Indexing'
-              )}
-            </Button>
-          </form>
-        </div>
+            <form onSubmit={handleUploadSubmit} className="space-y-4">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-colors ${
+                  isDragging
+                    ? 'border-brand bg-brand-soft'
+                    : 'border-line hover:border-brand/50 bg-app'
+                }`}
+              >
+                <UploadCloud className="mx-auto h-8 w-8 text-brand mb-2" />
+                <p className="text-xs font-medium text-ink">
+                  Drag & drop PDF or click to browse
+                </p>
+                <p className="text-[11px] text-ink-muted mt-1">PDF only, up to 25MB</p>
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  accept=".pdf,application/pdf"
+                  onChange={(e) => validateAndSelectFile(e.target.files?.[0])}
+                  className="hidden"
+                />
+                {file && (
+                  <p className="mt-3 text-xs font-medium text-brand truncate px-2">
+                    {file.name} ({formatSize(file.size)})
+                  </p>
+                )}
+              </div>
 
-        {/* Documents Listing */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center gap-3 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 max-w-md">
-            <Search className="h-5 w-5 text-slate-500" />
-            <input
-              type="text"
-              placeholder="Search documents by name..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="bg-transparent border-0 text-white placeholder-slate-500 focus:outline-none focus:ring-0 text-sm w-full"
-            />
-          </div>
-
-          {loading ? (
-            <div className="flex justify-center py-20">
-              <Loader className="h-10 w-10 animate-spin text-indigo-500" />
-            </div>
-          ) : filteredDocs.length === 0 ? (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/20 p-16 text-center">
-              <FileText className="mx-auto h-12 w-12 text-slate-600" />
-              <h3 className="mt-4 text-lg font-medium text-slate-300">No documents indexed</h3>
-              <p className="mt-2 text-sm text-slate-500">Upload a corporate guideline to fill your knowledge library.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredDocs.map((doc) => (
-                <div key={doc._id} className="rounded-xl border border-slate-800 bg-slate-900/40 p-5 shadow-sm space-y-4 hover:border-slate-700/60 transition-colors flex flex-col justify-between">
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 text-indigo-400">
-                        <FileText className="h-5 w-5 shrink-0" />
-                        <h4 className="font-bold text-white text-sm line-clamp-1">{doc.filename}</h4>
-                      </div>
-                      <button
-                        onClick={() => handleDelete(doc._id)}
-                        className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-slate-800 transition-colors"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                      <span>Uploaded by:</span>
-                      <span className="font-semibold text-slate-300">{doc.uploadedBy?.name || 'Admin'}</span>
-                    </div>
-
-                    {doc.createdAt && (
-                      <p className="text-xs text-slate-500">
-                        {new Date(doc.createdAt).toLocaleDateString()} at {new Date(doc.createdAt).toLocaleTimeString()}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="pt-2 border-t border-slate-800/40 flex items-center justify-between gap-4">
-                    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium border ${
-                      doc.status === 'completed'
-                        ? 'bg-green-500/10 text-green-400 border-green-500/20'
-                        : doc.status === 'failed'
-                        ? 'bg-red-500/10 text-red-400 border-red-500/20'
-                        : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'
-                    }`}>
-                      {doc.status === 'completed' ? (
-                        <>
-                          <CheckCircle2 className="h-3 w-3" />
-                          Indexed
-                        </>
-                      ) : doc.status === 'failed' ? (
-                        <>
-                          <AlertCircle className="h-3 w-3" />
-                          Failed
-                        </>
-                      ) : (
-                        <>
-                          <Clock className="h-3 w-3 animate-spin" />
-                          Ingesting...
-                        </>
-                      )}
+              {uploading && (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-xs text-ink-secondary">
+                    <span>
+                      {uploadProgress < 100
+                        ? 'Uploading to server...'
+                        : 'Parsing, chunking & indexing vectors...'}
                     </span>
-
-                    {doc.cloudinaryUrl && (
-                      <a
-                        href={doc.cloudinaryUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300 font-semibold"
-                      >
-                        View File
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    )}
+                    <span>{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-subtle rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-brand transition-all duration-300"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
                   </div>
                 </div>
-              ))}
+              )}
+
+              <Button type="submit" disabled={!file} loading={uploading} className="w-full">
+                {uploading ? 'Indexing Document...' : 'Upload & Index'}
+              </Button>
+            </form>
+          </div>
+
+          {/* Documents List */}
+          <div className="lg:col-span-2 space-y-4">
+            <div className="flex flex-col sm:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-ink-muted absolute left-3 top-2.5 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Search documents by filename..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full pl-9 pr-3.5 py-2 bg-surface border border-line focus:border-brand text-xs text-ink placeholder:text-ink-muted rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/20"
+                />
+              </div>
+
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="bg-surface border border-line text-xs text-ink px-3 py-2 rounded-lg focus:outline-none focus:border-brand cursor-pointer"
+              >
+                <option value="all">All Statuses</option>
+                <option value="completed">Completed</option>
+                <option value="processing">Processing</option>
+                <option value="failed">Failed</option>
+              </select>
             </div>
-          )}
+
+            {loading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {[1, 2, 3, 4].map((n) => (
+                  <Skeleton key={n} className="h-36 rounded-xl" />
+                ))}
+              </div>
+            ) : filteredDocs.length === 0 ? (
+              <EmptyState
+                icon={FileText}
+                title="No documents found"
+                description="Upload a PDF on the left or adjust your search/status filters."
+              />
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {filteredDocs.map((doc) => (
+                  <div
+                    key={doc._id}
+                    className="rounded-xl border border-line bg-surface p-4 flex flex-col justify-between gap-3 shadow-xs hover:border-line-strong transition-colors"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText className="h-4 w-4 text-brand shrink-0" />
+                          <h4 className="font-semibold text-ink text-xs truncate">
+                            {doc.filename}
+                          </h4>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/documents/${doc._id}`)}
+                            className="p-1 rounded text-ink-muted hover:text-ink hover:bg-subtle cursor-pointer"
+                            title="View document details"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(doc)}
+                            className="p-1 rounded text-ink-muted hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
+                            title="Delete document"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="text-[11px] text-ink-secondary space-y-0.5">
+                        <p>
+                          Uploaded by{' '}
+                          <span className="font-medium text-ink">
+                            {doc.uploadedBy?.name || 'Admin'}
+                          </span>
+                          {doc.fileSize ? ` • ${formatSize(doc.fileSize)}` : ''}
+                        </p>
+                        {doc.createdAt && (
+                          <p className="text-ink-muted">
+                            {new Date(doc.createdAt).toLocaleString()}
+                          </p>
+                        )}
+                      </div>
+
+                      {doc.status === 'failed' && doc.errorMessage && (
+                        <p className="text-[11px] text-red-500 line-clamp-2 bg-red-500/10 border border-red-500/20 rounded px-2 py-1">
+                          {doc.errorMessage}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="pt-2.5 border-t border-line flex items-center justify-between gap-2">
+                      <Badge
+                        tone={
+                          doc.status === 'completed'
+                            ? 'success'
+                            : doc.status === 'failed'
+                            ? 'danger'
+                            : 'warning'
+                        }
+                        className="capitalize"
+                      >
+                        {doc.status === 'completed' ? (
+                          <CheckCircle2 className="h-3 w-3" />
+                        ) : doc.status === 'failed' ? (
+                          <AlertCircle className="h-3 w-3" />
+                        ) : (
+                          <Clock className="h-3 w-3 animate-spin" />
+                        )}
+                        {doc.status}
+                      </Badge>
+
+                      {doc.status === 'failed' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleRetry(doc)}
+                          disabled={retryingId === doc._id}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-brand hover:underline disabled:opacity-50 cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`h-3 w-3 ${retryingId === doc._id ? 'animate-spin' : ''}`}
+                          />
+                          Retry
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-ink-muted">
+                          {doc.chunkCount ? `${doc.chunkCount} chunks` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleting}
+        title="Delete document"
+        message={`Delete "${deleteTarget?.filename}"? This will remove all associated vectors from Pinecone, the file from Cloudinary, and the record from MongoDB.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 };

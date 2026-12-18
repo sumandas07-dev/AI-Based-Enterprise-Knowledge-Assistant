@@ -2,7 +2,8 @@ import {
     getDocuments,
     getDocumentById,
     uploadDocument,
-    deleteDocument
+    retryDocumentIngestion,
+    deleteDocument,
 } from "../services/document.service.js";
 
 // Retrieve list of documents
@@ -10,10 +11,10 @@ export const getDocumentsController = async (req, res, next) => {
     try {
         const role = req.user?.role;
         const documents = await getDocuments(role);
-        
+
         return res.status(200).json({
             success: true,
-            documents
+            documents,
         });
     } catch (error) {
         next(error);
@@ -29,7 +30,7 @@ export const getDocumentByIdController = async (req, res, next) => {
 
         return res.status(200).json({
             success: true,
-            document
+            document,
         });
     } catch (error) {
         next(error);
@@ -42,7 +43,7 @@ export const uploadDocumentController = async (req, res, next) => {
         if (!req.file) {
             return res.status(400).json({
                 success: false,
-                message: "PDF file is required"
+                message: "PDF file is required",
             });
         }
 
@@ -53,10 +54,34 @@ export const uploadDocumentController = async (req, res, next) => {
             adminId
         );
 
+        const message =
+            document.status === "completed"
+                ? "Document uploaded and indexed successfully"
+                : "Document uploaded, but vector indexing failed. You can retry indexing.";
+
         return res.status(201).json({
-            success: true,
-            message: "Document uploaded successfully",
-            document
+            success: document.status === "completed",
+            message,
+            document,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Retry failed document ingestion (admin only)
+export const retryDocumentController = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const document = await retryDocumentIngestion(id);
+
+        return res.status(200).json({
+            success: document.status === "completed",
+            message:
+                document.status === "completed"
+                    ? "Document re-indexed successfully"
+                    : document.errorMessage || "Re-indexing failed",
+            document,
         });
     } catch (error) {
         next(error);
@@ -71,7 +96,7 @@ export const deleteDocumentController = async (req, res, next) => {
 
         return res.status(200).json({
             success: true,
-            message: "Document deleted successfully"
+            message: "Document deleted successfully",
         });
     } catch (error) {
         next(error);

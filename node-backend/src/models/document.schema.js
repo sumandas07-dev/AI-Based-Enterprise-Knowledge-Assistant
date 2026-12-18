@@ -10,6 +10,21 @@ const docSchema = new Schema({
         type: String,
         required: true,
     },
+    cloudinaryPublicId: {
+        type: String,
+        trim: true,
+    },
+    fileSize: {
+        type: Number,
+    },
+    chunkCount: {
+        type: Number,
+        default: 0,
+    },
+    errorMessage: {
+        type: String,
+        trim: true,
+    },
     uploadedBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "admin",

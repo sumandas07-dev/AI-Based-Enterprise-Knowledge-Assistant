@@ -1,4 +1,5 @@
 import {
+    getSetupStatus,
     createAdmin,
     loginUser,
     resetUserPassword,
@@ -7,6 +8,8 @@ import {
     forgotPassword as forgotPasswordService,
     verifyOtp as verifyOtpService,
 } from "../services/auth.service.js";
+import Admin from "../models/admin.schema.js";
+import Employee from "../models/employee.schema.js";
 
 const cookieOptions = {
     httpOnly: true,
@@ -14,10 +17,18 @@ const cookieOptions = {
     sameSite: "lax",
 };
 
+export const setupStatus = async (req, res, next) => {
+    try {
+        const result = await getSetupStatus();
+        res.status(200).json({ success: true, ...result });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const signupAdmin = async (req, res, next) => {
     try {
-        const result = await createAdmin(req.body);
-
+        const result = await createAdmin(req.body, req.user);
         res.status(201).json(result);
     } catch (error) {
         next(error);
@@ -52,7 +63,22 @@ export const resetPassword = async (req, res, next) => {
     try {
         const result = await resetUserPassword(req.body);
 
-        res.status(200).json(result);
+        if (result.accessToken && result.refreshToken) {
+            res.cookie("accessToken", result.accessToken, {
+                ...cookieOptions,
+                maxAge: 15 * 60 * 1000,
+            });
+
+            res.cookie("refreshToken", result.refreshToken, {
+                ...cookieOptions,
+                maxAge: 7 * 24 * 60 * 60 * 1000,
+            });
+        }
+
+        res.status(200).json({
+            isFirstLogin: result.isFirstLogin,
+            message: result.message,
+        });
     } catch (error) {
         next(error);
     }
@@ -60,7 +86,7 @@ export const resetPassword = async (req, res, next) => {
 
 export const refreshAccessToken = async (req, res, next) => {
     try {
-        const refreshToken = req.cookies.refreshToken;
+        const refreshToken = req.cookies?.refreshToken;
 
         const result = await refreshUserAccessToken({
             refreshToken,
@@ -86,7 +112,7 @@ export const refreshAccessToken = async (req, res, next) => {
 
 export const logout = async (req, res, next) => {
     try {
-        const refreshToken = req.cookies.refreshToken;
+        const refreshToken = req.cookies?.refreshToken;
 
         await logoutUser({
             refreshToken,
@@ -106,7 +132,6 @@ export const logout = async (req, res, next) => {
 export const forgotPassword = async (req, res, next) => {
     try {
         const result = await forgotPasswordService(req.body);
-
         res.status(200).json(result);
     } catch (error) {
         next(error);
@@ -116,7 +141,6 @@ export const forgotPassword = async (req, res, next) => {
 export const verifyOtp = async (req, res, next) => {
     try {
         const result = await verifyOtpService(req.body);
-
         res.status(200).json(result);
     } catch (error) {
         next(error);
@@ -137,11 +161,13 @@ export const getMe = async (req, res, next) => {
 
         let userDetails = null;
         if (role === "admin") {
-            const Admin = (await import("../models/admin.schema.js")).default;
-            userDetails = await Admin.findById(userId).select("name email role").lean();
+            userDetails = await Admin.findById(userId)
+                .select("name email role company_name preferences")
+                .lean();
         } else if (role === "employee") {
-            const Employee = (await import("../models/employee.schema.js")).default;
-            userDetails = await Employee.findById(userId).select("name email role").lean();
+            userDetails = await Employee.findById(userId)
+                .select("name email role empId department isFirstLogin preferences")
+                .lean();
         }
 
         if (!userDetails) {
@@ -158,6 +184,12 @@ export const getMe = async (req, res, next) => {
                 name: userDetails.name,
                 email: userDetails.email,
                 role: userDetails.role,
+                company_name: userDetails.company_name || undefined,
+                empId: userDetails.empId || undefined,
+                department: userDetails.department || undefined,
+                requiresPasswordReset:
+                    role === "employee" && Boolean(userDetails.isFirstLogin),
+                preferences: userDetails.preferences || undefined,
             },
         });
     } catch (error) {

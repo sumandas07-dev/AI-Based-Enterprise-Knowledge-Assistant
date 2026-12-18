@@ -1,68 +1,71 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { authApi } from '../api/api';
+import { useTheme } from './ThemeContext';
 
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
+  const { setTheme } = useTheme();
   const [user, setUser] = useState(null);
   const [role, setRole] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Initialize and check active session
-  const checkAuth = async () => {
+  const checkAuth = useCallback(async () => {
     try {
       const currentUser = await authApi.getCurrentUser();
       if (currentUser) {
         setUser(currentUser);
         setRole(currentUser.role);
+        if (currentUser.preferences?.theme) {
+          setTheme(currentUser.preferences.theme);
+        }
       } else {
         setUser(null);
         setRole(null);
       }
     } catch (error) {
-      console.error("Auth initialization error:", error);
+      console.error('Auth initialization error:', error);
       setUser(null);
       setRole(null);
     } finally {
       setLoading(false);
     }
-  };
+  }, [setTheme]);
 
   useEffect(() => {
     checkAuth();
+  }, [checkAuth]);
+
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setUser(null);
+      setRole(null);
+    };
+    window.addEventListener('auth:session-expired', handleSessionExpired);
+    return () => window.removeEventListener('auth:session-expired', handleSessionExpired);
   }, []);
 
   const login = async (email, password, loginRole) => {
-    setLoading(true);
-    try {
-      const result = await authApi.login(email, password, loginRole);
-      // Fetch details of user
-      const currentUser = await authApi.getCurrentUser();
-      if (currentUser) {
-        setUser(currentUser);
-        setRole(currentUser.role);
+    const result = await authApi.login(email, password, loginRole);
+    const currentUser = await authApi.getCurrentUser();
+    if (currentUser) {
+      setUser(currentUser);
+      setRole(currentUser.role);
+      if (currentUser.preferences?.theme) {
+        setTheme(currentUser.preferences.theme);
       }
-      return result;
-    } catch (error) {
-      console.error("Login action error:", error);
-      throw error;
-    } finally {
-      setLoading(false);
     }
+    return result;
   };
 
   const logout = async () => {
-    setLoading(true);
     try {
-      if (role) {
-        await authApi.logout(role);
-      }
+      await authApi.logout(role || 'employee');
     } catch (error) {
-      console.error("Logout action error:", error);
+      console.error('Logout error:', error);
     } finally {
       setUser(null);
       setRole(null);
-      setLoading(false);
     }
   };
 
@@ -74,35 +77,41 @@ export const AuthProvider = ({ children }) => {
     return await authApi.verifyOtp(email, otp, otpRole);
   };
 
-  const resetPassword = async (email, otp, newPassword, resetRole) => {
-    return await authApi.resetPassword(email, otp, newPassword, resetRole);
+  const resetPassword = async (email, resetToken, newPassword, resetRole) => {
+    return await authApi.resetPassword(email, resetToken, newPassword, resetRole);
   };
 
   const resetPasswordFirstLogin = async (email, currentPassword, newPassword, resetRole) => {
-    const result = await authApi.resetPasswordFirstLogin(email, currentPassword, newPassword, resetRole);
-    // Refresh auth state after successful first login password reset so user becomes fully active
+    const result = await authApi.resetPasswordFirstLogin(
+      email,
+      currentPassword,
+      newPassword,
+      resetRole
+    );
     await checkAuth();
     return result;
   };
 
-  const signupAdmin = async (companyName, name, email, password) => {
-    return await authApi.signupAdmin(companyName, name, email, password);
+  const signupAdmin = async (companyName, name, email, password, setupSecret) => {
+    return await authApi.signupAdmin(companyName, name, email, password, setupSecret);
   };
 
   return (
-    <AuthContext.Provider value={{
-      user,
-      role,
-      loading,
-      login,
-      logout,
-      forgotPassword,
-      verifyOtp,
-      resetPassword,
-      resetPasswordFirstLogin,
-      signupAdmin,
-      checkAuth
-    }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        role,
+        loading,
+        login,
+        logout,
+        forgotPassword,
+        verifyOtp,
+        resetPassword,
+        resetPasswordFirstLogin,
+        signupAdmin,
+        checkAuth,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

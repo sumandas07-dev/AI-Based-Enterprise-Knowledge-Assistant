@@ -3,24 +3,35 @@ import {
     getDocumentsController,
     getDocumentByIdController,
     uploadDocumentController,
-    deleteDocumentController
+    retryDocumentController,
+    deleteDocumentController,
 } from "../controllers/document.controller.js";
 
 import { uploadDocument } from "../middleware/upload.middleware.js";
-import { authenticateUser, requireAdmin, requireEmployee } from "../middleware/auth.middleware.js";
+import {
+    authenticateUser,
+    requirePasswordResetCompleted,
+    requireAdmin,
+    requireEmployee,
+} from "../middleware/auth.middleware.js";
 
 const router = Router();
 
-// Retrieve all completed documents (accessible by both roles)
-router.get("/", authenticateUser, requireEmployee, getDocumentsController);
+router.use(authenticateUser, requirePasswordResetCompleted);
 
-// Retrieve single document details (accessible by both roles)
-router.get("/:id", authenticateUser, requireEmployee, getDocumentByIdController);
+// Retrieve documents (employees see completed only; admins see all)
+router.get("/", requireEmployee, getDocumentsController);
+
+// Retrieve single document details
+router.get("/:id", requireEmployee, getDocumentByIdController);
 
 // Upload new PDF document (admin only)
-router.post("/", authenticateUser, requireAdmin, uploadDocument, uploadDocumentController);
+router.post("/", requireAdmin, uploadDocument, uploadDocumentController);
+
+// Retry failed ingestion (admin only)
+router.post("/:id/retry", requireAdmin, retryDocumentController);
 
 // Delete a document (admin only)
-router.delete("/:id", authenticateUser, requireAdmin, deleteDocumentController);
+router.delete("/:id", requireAdmin, deleteDocumentController);
 
 export default router;

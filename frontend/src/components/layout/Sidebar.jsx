@@ -1,154 +1,160 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import { 
-  MessageSquare, 
-  History, 
-  FileText, 
-  Database, 
-  Settings, 
-  Info, 
-  ChevronLeft, 
+import {
+  MessageSquare,
+  History,
+  Bookmark,
+  Database,
+  LayoutDashboard,
+  FileText,
+  BarChart3,
+  ChevronLeft,
   ChevronRight,
   BookOpen,
   Plus,
-  Users
+  Users,
 } from 'lucide-react';
 import { documentApi } from '../../api/api';
 import { useAuth } from '../../context/AuthContext';
 
-export const Sidebar = ({ 
-  collapsed, 
-  setCollapsed,
-  onMobileClose
-}) => {
+export const Sidebar = ({ collapsed, setCollapsed, onMobileClose }) => {
   const { role } = useAuth();
   const [stats, setStats] = useState({ total: 0, indexed: 0 });
 
   useEffect(() => {
+    if (role !== 'admin') return;
     const fetchStats = async () => {
       try {
         const docs = await documentApi.getDocuments();
-        const indexedDocs = docs.filter(d => d.status === 'Indexed' || d.status === 'completed');
+        const indexedDocs = docs.filter((d) => d.status === 'completed');
         setStats({
           total: docs.length,
-          indexed: indexedDocs.length
+          indexed: indexedDocs.length,
         });
-      } catch (err) {
-        console.error('Failed to load KB stats in sidebar:', err);
+      } catch {
+        // Ignore transient polling error in sidebar
       }
     };
     fetchStats();
-    const interval = setInterval(fetchStats, 10000); // 10 second interval is sufficient
+    const interval = setInterval(fetchStats, 15000);
     return () => clearInterval(interval);
-  }, []);
+  }, [role]);
 
-  const navItems = role === 'admin'
-    ? [
-        { to: '/admin', label: 'Admin Dashboard', icon: BookOpen },
-        { to: '/admin/employees', label: 'Employees', icon: Users },
-        { to: '/admin/documents', label: 'Document Ingest', icon: Database },
-        { to: '/admin/statistics', label: 'Analytics', icon: History },
-        { to: '/dashboard', label: 'AI Chat Console', icon: MessageSquare },
-        { to: '/settings', label: 'Settings', icon: Settings },
-      ]
-    : [
-        { to: '/dashboard', label: 'AI Chat Assistant', icon: MessageSquare },
-      ];
+  const navItems =
+    role === 'admin'
+      ? [
+          { to: '/admin', label: 'Overview', icon: LayoutDashboard, end: true },
+          { to: '/admin/employees', label: 'Employees', icon: Users },
+          { to: '/admin/documents', label: 'Documents', icon: FileText },
+          { to: '/admin/knowledge-base', label: 'Knowledge Base', icon: Database },
+          { to: '/admin/statistics', label: 'Analytics', icon: BarChart3 },
+          { to: '/dashboard', label: 'Chat Assistance', icon: MessageSquare },
+        ]
+      : [
+          { to: '/dashboard', label: 'Chat Assistance', icon: MessageSquare },
+          { to: '/history', label: 'Chat History', icon: History },
+          { to: '/saved-answers', label: 'View Saved Answers', icon: Bookmark },
+        ];
 
   return (
-    <div 
-      className={`h-full bg-panel-dark border-r border-border-subtle flex flex-col justify-between transition-all duration-300 ${
-        collapsed ? 'w-16' : 'w-64'
+    <aside
+      className={`h-full bg-surface border-r border-line flex flex-col justify-between transition-all duration-200 ${
+        collapsed ? 'w-[68px]' : 'w-64'
       }`}
     >
-      {/* Top Section */}
       <div>
-        {/* Branding header */}
-        <div className="flex items-center justify-between px-4 py-5 border-b border-border-subtle">
-          <div className="flex items-center gap-3 overflow-hidden">
-            <div className="p-2 bg-accent-purple rounded-lg shrink-0 text-white shadow-md">
-              <BookOpen size={18} />
+        {/* Brand Header */}
+        <div className="h-16 flex items-center justify-between px-4 border-b border-line">
+          <div className="flex items-center gap-2.5 overflow-hidden">
+            <div className="h-8 w-8 rounded-lg bg-brand text-white flex items-center justify-center shrink-0 shadow-sm">
+              <BookOpen className="h-4 w-4" />
             </div>
             {!collapsed && (
-              <span className="font-bold text-sm tracking-tight text-white whitespace-nowrap">
-                Knowledge Assistant
-              </span>
+              <div className="flex flex-col min-w-0">
+                <span className="font-semibold text-sm tracking-tight text-ink truncate">
+                  Knowledge AI
+                </span>
+                <span className="text-[11px] text-ink-muted truncate">
+                  {role === 'admin' ? 'Admin Workspace' : 'Enterprise Portal'}
+                </span>
+              </div>
             )}
           </div>
-          {!collapsed && (
-            <button 
-              onClick={() => setCollapsed(true)}
-              className="hidden lg:block text-text-secondary hover:text-text-primary p-1 rounded-md hover:bg-panel-secondary"
-            >
-              <ChevronLeft size={16} />
-            </button>
-          )}
-          {collapsed && (
-            <button 
-              onClick={() => setCollapsed(false)}
-              className="hidden lg:block text-text-secondary hover:text-text-primary p-1 rounded-md hover:bg-panel-secondary mx-auto"
-            >
-              <ChevronRight size={16} />
-            </button>
-          )}
+          <button
+            onClick={() => setCollapsed(!collapsed)}
+            className="hidden lg:flex text-ink-muted hover:text-ink p-1.5 rounded-md hover:bg-subtle transition-colors"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? (
+              <ChevronRight className="h-4 w-4" />
+            ) : (
+              <ChevronLeft className="h-4 w-4" />
+            )}
+          </button>
         </div>
 
-        {/* New Chat Button */}
+        {/* New Chat Action */}
         <div className="p-3">
           <NavLink
             to="/dashboard"
             onClick={onMobileClose}
-            className={`flex items-center gap-2.5 px-3 py-2.5 bg-accent-purple hover:bg-accent-purpleHover text-white rounded-lg text-xs font-semibold shadow-md transition-colors ${
+            className={`flex items-center gap-2 px-3 py-2 bg-brand hover:bg-brand-hover text-white rounded-lg text-xs font-medium shadow-sm transition-colors ${
               collapsed ? 'justify-center' : ''
             }`}
+            title="New Chat"
           >
-            <Plus size={16} className="shrink-0" />
-            {!collapsed && <span>New Chat</span>}
+            <Plus className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>New Conversation</span>}
           </NavLink>
         </div>
 
-        {/* Navigation Items */}
-        <nav className="flex flex-col gap-1 px-2 py-2">
+        {/* Navigation Links */}
+        <nav className="flex flex-col gap-1 px-2.5 py-1">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
+              end={item.end}
               onClick={onMobileClose}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all ${
-                  isActive 
-                    ? 'bg-panel-secondary text-white border-l-2 border-accent-purple' 
-                    : 'text-text-secondary hover:text-text-primary hover:bg-panel-secondary/30'
+                `flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                  isActive
+                    ? 'bg-brand-soft text-brand'
+                    : 'text-ink-secondary hover:text-ink hover:bg-subtle'
                 } ${collapsed ? 'justify-center' : ''}`
               }
               title={collapsed ? item.label : undefined}
             >
-              <item.icon size={16} className="shrink-0" />
-              {!collapsed && <span>{item.label}</span>}
+              <item.icon className="h-4 w-4 shrink-0" />
+              {!collapsed && <span className="truncate">{item.label}</span>}
             </NavLink>
           ))}
         </nav>
       </div>
 
-      {/* Bottom Section */}
-      <div className="p-4 border-t border-border-subtle flex flex-col gap-4">
-        {/* Knowledge Base Stats card */}
-        {!collapsed && role !== 'employee' && (
-          <div className="bg-panel-light p-3.5 rounded-xl border border-border-subtle flex flex-col gap-1.5 animate-fade-in">
-            <span className="text-[9px] font-bold tracking-wider text-accent-purple uppercase">Knowledge Base</span>
-            <div className="grid grid-cols-2 gap-2 mt-1">
-              <div className="flex flex-col">
-                <span className="text-[10px] text-text-secondary">Documents</span>
-                <span className="text-sm font-bold text-white mt-0.5">{stats.total}</span>
+      {/* Footer Knowledge Summary (Admin only) */}
+      {!collapsed && role === 'admin' && (
+        <div className="p-3 border-t border-line">
+          <div className="bg-subtle/70 border border-line rounded-lg p-3">
+            <span className="text-[11px] font-medium text-ink-muted uppercase tracking-wider">
+              Knowledge Base
+            </span>
+            <div className="grid grid-cols-2 gap-3 mt-2">
+              <div>
+                <span className="text-[11px] text-ink-muted block">Total PDFs</span>
+                <span className="text-sm font-semibold text-ink">{stats.total}</span>
               </div>
-              <div className="flex flex-col">
-                <span className="text-[10px] text-text-secondary">Indexed</span>
-                <span className="text-sm font-bold text-green-400 mt-0.5">{stats.indexed}</span>
+              <div>
+                <span className="text-[11px] text-ink-muted block">Indexed</span>
+                <span className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                  {stats.indexed}
+                </span>
               </div>
             </div>
           </div>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+    </aside>
   );
 };
